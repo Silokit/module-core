@@ -33,17 +33,44 @@ from the Silo resolver (spec 3.3).
 | `Idempotency\IdempotentExecutor` | Claim, run, complete. Duplicates get the stored result; changed payloads conflict; an interrupted run needs reconciliation and is never re-run; a proven no-effect failure replays as the same error |
 | `Audit\AuditRecorder` | Contract audit records (validated against the JSON Schema), hash-chained per Silo stream, sequence conflicts retried, never-log fields redacted at any depth, outages become `AUDIT_UNAVAILABLE` |
 
+## Written but NOT yet run against PostgreSQL
+
+This code exists, parses, and has an integration suite, but **none of it has executed against a
+real database yet** (no PostgreSQL on the development machine). Treat it as unverified until CI's
+PostgreSQL job, or a local run with `SILOKIT_TEST_PG_DSN`, passes:
+
+| Component | What it is meant to guarantee |
+| --- | --- |
+| `database/migrations/hub`, `silo` | Hub tables; Silo tables with `silo_id` on every row and **forced row-level security**; audit append-only triggers; idempotency retention ≥ 90 days; outbox with lease token |
+| `Database\SiloTransaction` | Every Silo unit of work in one transaction with a transaction-local Silo setting, so pooled connections can't leak context |
+| `Database\Migrator` | Ordered, checksummed, additive-only migrations (the additive guard *is* unit-tested) |
+| `Postgres\PgHub` | Membership, service principal and Silo registry reads |
+| `Postgres\PgAuditLog` | Append with `(stream, sequence)` uniqueness → `AuditSequenceConflict` |
+| `Postgres\PgIdempotencyStore` | Atomic claim via `ON CONFLICT DO NOTHING`; keys stored only as SHA-256 |
+| `Postgres\PgOutbox`, `Event\OutboxRelay` | Outbox rows commit with the business change; relay claims with `SKIP LOCKED`, retries with backoff, dead-letters, and settles only with its lease token |
+
+Integration tests (`tests/Integration`, group `pgsql`) cover cross-Silo access, pooled-connection
+leakage, audit immutability and races, idempotency atomicity across connections, outbox atomicity
+and relay retries, and Hub-backed resolution. They use a throwaway database and an application role
+**without superuser or BYPASSRLS**, since superusers ignore row-level security.
+
+```bash
+SILOKIT_TEST_PG_DSN='pgsql:host=localhost;port=5432;dbname=postgres' \
+SILOKIT_TEST_PG_USER=postgres SILOKIT_TEST_PG_PASSWORD=... composer test
+```
+
+The role in that DSN must be able to create databases and roles. In CI, `SILOKIT_REQUIRE_PG=1`
+turns a missing database into a failure instead of a skip.
+
 ## Not built yet
 
 The logic above is storage-independent and tested with in-memory doubles that live only in
-`tests/`. These need PostgreSQL and its integration tests (spec 14.4), which this machine can't run
-yet:
+`tests/`. Still to do:
 
-- PostgreSQL adapters for `MembershipDirectory`, `SiloRegistry`, `ServicePrincipalDirectory`,
-  `AuditLog` (unique `(stream, sequence)`, signed checkpoints) and `IdempotencyStore` (atomic claim).
-- Connection-pool isolation: per-transaction Silo context with reset on return.
-- The transactional outbox, migrations, service provider and configuration.
-- The Live Agent (`src/Core/Agent/`) and `bin/silokit`.
+- Signed audit checkpoints in independent storage, and the Hub audit stream.
+- Hub-scoped idempotency keys (the Silo store refuses them).
+- Recording idempotency completion atomically with the business effect.
+- Service provider and configuration, the Live Agent (`src/Core/Agent/`) and `bin/silokit`.
 
 **Storage adapters must read audit records back as JSON objects** (`json_decode($json, false)`);
 decoding `{}` to an array changes the hash.

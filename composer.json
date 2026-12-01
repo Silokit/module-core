@@ -21,6 +21,7 @@
     "require": {
         "php": "^8.2",
         "composer/semver": "^3.4",
+        "ext-pdo": "*",
         "silokit/module-core-contracts": "^0.1@dev"
     },
     "require-dev": {
@@ -53,5 +54,8 @@
             "module-type": "core",
             "contracts-version": "0.2.0"
         }
+    },
+    "suggest": {
+        "ext-pdo_pgsql": "Required at runtime: PostgreSQL is the only supported Foundation v1 database (P13)."
     }
 }
