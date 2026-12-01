@@ -15,6 +15,8 @@ final class RecordingSignals implements SecuritySignals
     public array $seen = [];
     public SignalDecision $answer = SignalDecision::Allow;
     public bool $down = false;
+    /** @var list<string> types answered with Block regardless of $answer */
+    public array $blockTypes = [];
 
     public function observe(string $type, ?SiloId $siloId, array $attributes, ?Money $amount = null): SignalDecision
     {
@@ -23,6 +25,6 @@ final class RecordingSignals implements SecuritySignals
             throw new \RuntimeException('sniffer dog unavailable');
         }
 
-        return $this->answer;
+        return \in_array($type, $this->blockTypes, true) ? SignalDecision::Block : $this->answer;
     }
 }

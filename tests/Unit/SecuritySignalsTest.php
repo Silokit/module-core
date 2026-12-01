@@ -52,11 +52,28 @@ final class SecuritySignalsTest extends TestCase
         $this->hub->memberships["{$this->persona}|SILO-SHOP-ZA"] = new MembershipCheck($this->person, $this->persona, SiloId::of('SILO-SHOP-ZA'), MembershipResult::Member, ['buyer'], new \DateTimeImmutable());
     }
 
-    private function resolve(string $silo, ?string $ip = '198.51.100.7'): void
+    private function resolve(string $silo, ?string $ip = '198.51.100.7', ?string $device = null, ?string $credentialId = null): void
     {
         (new Resolver($this->hub->membershipDirectory(), $this->hub->servicePrincipalDirectory(), $this->hub->siloRegistry(), $this->hub->placementMap(), new FixedClock(), $this->signals))
             ->resolve(new AuthenticatedRequest(Principal::persona($this->person, $this->persona), Id::generate(IdType::Request), Id::generate(IdType::Correlation),
-                new SecurityContext($ip, null, AuthenticationAssurance::MultiFactor, RiskLevel::Low), $silo));
+                new SecurityContext($ip, $device, AuthenticationAssurance::MultiFactor, RiskLevel::Low), $silo, $credentialId));
+    }
+
+    public function testEveryCredentialUseIsReportedAndReplayIsUnauthenticated(): void
+    {
+        $this->resolve('SILO-SHOP-ZA', '198.51.100.7', 'dev-a', 'jti-1');
+        self::assertSame(['request - {"ip":"198.51.100.7"}', 'token_used - {"token":"jti-1","ip":"198.51.100.7","device":"dev-a"}'], $this->signals->seen);
+
+        $this->signals->seen = [];
+        $this->resolve('SILO-SHOP-ZA', '198.51.100.7', null, 'jti-1');
+        self::assertSame(['request - {"ip":"198.51.100.7"}'], $this->signals->seen, 'no device: replay cannot be judged, nothing guessed');
+
+        $this->signals->blockTypes = ['token_used'];
+        $calls = $this->hub->calls;
+        self::assertSame(ErrorCode::Unauthenticated, $this->code(fn () => $this->resolve('SILO-SHOP-ZA', '203.0.113.9', 'dev-b', 'jti-1')));
+        self::assertSame($calls, $this->hub->calls, 'refused before resolution');
+        $this->signals->down = true;
+        self::assertNull($this->code(fn () => $this->resolve('SILO-SHOP-ZA', '203.0.113.9', 'dev-b', 'jti-1')), 'fails open like rate checks');
     }
 
     private function code(callable $fn): ?ErrorCode
@@ -77,7 +94,7 @@ final class SecuritySignalsTest extends TestCase
         self::assertSame([
             'request - {"ip":"198.51.100.7"}',
             'request - {"ip":"198.51.100.7"}',
-            'silo_access_denied - {"principal":"' . $this->persona . '"}',
+            'silo_access_denied - {"principal":"' . $this->persona . '","ip":"198.51.100.7"}',
         ], $this->signals->seen);
     }
 

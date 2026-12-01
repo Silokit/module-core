@@ -12,6 +12,7 @@ use SiloKit\Contracts\Error\ErrorCode;
 use SiloKit\Contracts\Error\SiloKitException;
 use SiloKit\Contracts\Identifier\SiloId;
 use SiloKit\Contracts\Security\SecuritySignals;
+use SiloKit\Contracts\Security\SecurityEvent;
 use SiloKit\Contracts\Security\SignalDecision;
 use SiloKit\Contracts\Time\Clock;
 
@@ -40,33 +41,48 @@ final class Resolver implements SiloResolver
             return $this->resolveVerified($request, $requireLiveMembership);
         } catch (SiloKitException $e) {
             if (\in_array($e->errorCode, [ErrorCode::SiloAccessDenied, ErrorCode::PersonaInvalid, ErrorCode::Unauthenticated], true)) {
-                $this->report('silo_access_denied', ['principal' => $request->principal->id()->value]);
+                $this->report(fn (): SecurityEvent => SecurityEvent::siloAccessDenied($request->principal->id()->value, $request->security->ip));
             }
             throw $e;
         }
     }
 
+    /**
+     * Per-request checks (smells 2 and 12): request rate by address, and replay of the same credential
+     * from another address and device. If Sniffer Dog is unavailable these fail open: it must not take
+     * the platform down with it (spec 10).
+     */
     private function rateCheck(AuthenticatedRequest $request): void
     {
-        $ip = $request->security->ip;
-        if ($this->signals === null || $ip === null || $ip === '') {
+        $s = $request->security;
+        if ($this->signals === null || $s->ip === null || $s->ip === '') {
             return;
         }
-        try {
-            $decision = $this->signals->observe('request', null, ['ip' => $ip]);
-        } catch (\Throwable) {
-            return; // Sniffer Dog unavailable: don't take the platform down with it (spec 10)
-        }
-        if ($decision === SignalDecision::Block) {
+        if ($this->decide(SecurityEvent::request(...), $s->ip) === SignalDecision::Block) {
             throw new SiloKitException(ErrorCode::RateLimited, 'Too many requests.');
+        }
+        if ($request->credentialId !== null && $s->deviceId !== null
+            && $this->decide(SecurityEvent::tokenUsed(...), $request->credentialId, $s->ip, $s->deviceId) === SignalDecision::Block) {
+            throw new SiloKitException(ErrorCode::Unauthenticated, 'This credential was used from another address and device; sign in again.');
         }
     }
 
-    /** @param array<string, string> $attributes */
-    private function report(string $type, array $attributes): void
+    private function decide(\Closure $event, string ...$args): ?SignalDecision
     {
         try {
-            $this->signals?->observe($type, null, $attributes);
+            return $event(...$args)->reportTo($this->signals, null);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** @param \Closure(): SecurityEvent $event */
+    private function report(\Closure $event): void
+    {
+        try {
+            if ($this->signals !== null) {
+                $event()->reportTo($this->signals, null);
+            }
         } catch (\Throwable) {
             // Reporting must never change the outcome.
         }

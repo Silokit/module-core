@@ -2,6 +2,9 @@
 
 ## Unreleased (0.1.0-dev)
 
+- Resolver and Authorizer report through contracts `SecurityEvent`. The resolver reports each
+  credential use (when the request carries `credentialId` and a device id) and refuses a replayed
+  credential (`UNAUTHENTICATED`); Silo-access denials now carry the address (smell 1).
 - **Module installation** (spec 5.5, contracts module-installation lifecycle). `Module\Installer`
   installs an exact version only, as an authorized and audited `INSTALL` on `module`, and checks
   every contract guard: `pinned_version`, `signature` (artifact digest computed locally; provenance
