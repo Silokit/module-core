@@ -14,7 +14,7 @@ use SiloKit\Core\Lifecycle\Tombstone;
  * Silo-database side of the lifecycle, over a *maintenance* connection per placement (a role allowed
  * to migrate and to erase; the application role can do neither). Erasure removes the Silo's
  * operational rows and keeps its audit records under restricted retention (spec 9.2). Modules with
- * their own tables register an eraser later. UNTESTED against PostgreSQL until CI runs.
+ * their own tables register an eraser later.
  */
 final class PgSiloStorage implements SiloStorage
 {

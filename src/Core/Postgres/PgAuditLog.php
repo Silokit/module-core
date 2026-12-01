@@ -12,7 +12,7 @@ use SiloKit\Core\Audit\AuditSequenceConflict;
  * Silo audit stream in `silokit_audit_records`. Call only inside a SiloTransaction for the same
  * Silo: row-level security hides and refuses every other Silo's rows. The primary key
  * (stream_key, sequence) turns a lost race into AuditSequenceConflict; triggers refuse UPDATE,
- * DELETE and TRUNCATE. UNTESTED against PostgreSQL until the integration suite runs.
+ * DELETE and TRUNCATE.
  */
 final class PgAuditLog implements AuditLog
 {

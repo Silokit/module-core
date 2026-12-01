@@ -11,7 +11,7 @@ use SiloKit\Core\Event\OutboxStore;
 /**
  * PostgreSQL outbox store for a Silo (silokit_outbox_messages, inside a SiloTransaction so row-level
  * security applies) or the Hub (silokit_hub_outbox, on the Hub connection). Claims use
- * FOR UPDATE SKIP LOCKED; settles match the lease token. UNTESTED against PostgreSQL until CI runs.
+ * FOR UPDATE SKIP LOCKED; settles match the lease token.
  */
 final class PgOutboxStore implements OutboxStore
 {

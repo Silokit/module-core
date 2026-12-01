@@ -10,7 +10,7 @@ use SiloKit\Core\Recovery\RecoveryStorage;
 
 /**
  * Post-restore reconciliation on the placement's maintenance connection, inside a transaction that
- * sets the Silo context (row-level security is forced). UNTESTED against PostgreSQL until CI runs.
+ * sets the Silo context (row-level security is forced).
  */
 final class PgRecoveryStorage implements RecoveryStorage
 {

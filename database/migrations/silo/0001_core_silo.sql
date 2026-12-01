@@ -1,7 +1,7 @@
 -- SiloKit Core: Silo database (spec 3.2). Every row carries silo_id, and row-level security limits
 -- every query to the Silo set for the current transaction (SET LOCAL silokit.silo_id), even for the
 -- table owner. The application role must not have BYPASSRLS.
--- Migrations only add (spec 3.6). UNTESTED until PostgreSQL integration tests run.
+-- Migrations only add (spec 3.6).
 
 -- Unset context = no Silo: NULLIF turns '' into NULL, and NULL matches no row.
 CREATE FUNCTION silokit_current_silo() RETURNS text LANGUAGE sql STABLE AS

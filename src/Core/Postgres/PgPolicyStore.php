@@ -9,7 +9,7 @@ use SiloKit\Core\Database\SiloTransaction;
 use SiloKit\Core\Policy\PolicyDocument;
 use SiloKit\Core\Policy\PolicyStore;
 
-/** Active document from `silokit_policy_documents`. UNTESTED against PostgreSQL until CI runs. */
+/** Active document from `silokit_policy_documents`. */
 final class PgPolicyStore implements PolicyStore
 {
     public function __construct(private readonly SiloTransaction $tx)

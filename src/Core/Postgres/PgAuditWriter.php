@@ -14,7 +14,7 @@ use SiloKit\Core\Database\SiloTransaction;
 
 /**
  * Writes each audit record in its own Silo transaction, so a denial stays recorded even when the
- * caller's business transaction rolls back. UNTESTED against PostgreSQL until CI runs.
+ * caller's business transaction rolls back.
  */
 final class PgAuditWriter implements AuditWriter
 {

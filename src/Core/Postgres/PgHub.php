@@ -16,7 +16,7 @@ use SiloKit\Core\Silo\SiloRegistry;
 
 /**
  * Hub database adapters (migrations/hub). Read-only queries; the Hub is never written from a Silo
- * request. UNTESTED against PostgreSQL until the integration suite runs.
+ * request.
  */
 final class PgHub
 {

@@ -8,7 +8,7 @@ use SiloKit\Contracts\Idempotency\Scope;
 use SiloKit\Core\Audit\AuditLog;
 use SiloKit\Core\Audit\AuditSequenceConflict;
 
-/** The Hub audit stream (silokit_hub_audit_records, hub migration 0003). UNTESTED against PostgreSQL. */
+/** The Hub audit stream (silokit_hub_audit_records, hub migration 0003). */
 final class PgHubAuditLog implements AuditLog
 {
     public function __construct(private readonly \PDO $hub)

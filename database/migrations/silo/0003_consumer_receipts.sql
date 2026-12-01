@@ -1,5 +1,5 @@
 -- Consumer receipts (spec 7.1; contracts event/consumer-receipt): unique on (consumer, event_id),
--- committed with the consumer's local effect. Migrations only add. UNTESTED until PostgreSQL runs.
+-- committed with the consumer's local effect. Migrations only add.
 CREATE TABLE silokit_consumer_receipts (
     silo_id      text        NOT NULL,
     consumer     text        NOT NULL CHECK (consumer <> ''),

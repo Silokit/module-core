@@ -21,7 +21,7 @@ use SiloKit\Core\Tests\Contexts;
 #[Group('pgsql')]
 abstract class PgTestCase extends TestCase
 {
-    protected static \PDO $admin;
+    protected static ?\PDO $admin = null;
     protected static string $hubDb;
     protected static string $siloDb;
     protected static string $appRole;
@@ -75,7 +75,7 @@ abstract class PgTestCase extends TestCase
         if ($dsn === false || $dsn === '' || !isset(self::$hubDb)) {
             return;
         }
-        unset(self::$admin);
+        self::$admin = null; // close it so the databases can be dropped
         gc_collect_cycles();
         $root = self::connect($dsn);
         foreach ([self::$hubDb, self::$siloDb] as $db) {

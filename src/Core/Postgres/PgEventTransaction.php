@@ -11,7 +11,7 @@ use SiloKit\Core\Database\SiloTransaction;
 /**
  * Receipt and effect in one transaction: INSERT ... ON CONFLICT DO NOTHING on (consumer, event_id);
  * no row inserted means a duplicate, and the effect does not run. Silo events use the Silo database
- * (row-level security); Hub events use the Hub. UNTESTED against PostgreSQL until CI runs.
+ * (row-level security); Hub events use the Hub.
  */
 final class PgEventTransaction implements EventTransaction
 {

@@ -15,7 +15,7 @@ use SiloKit\Core\Lifecycle\Tombstone;
 
 /**
  * Hub lifecycle tables (migrations/hub/0002). Every change is one Hub transaction with a
- * compare-and-set on status and registry_version. UNTESTED against PostgreSQL until CI runs.
+ * compare-and-set on status and registry_version.
  */
 final class PgSiloAdministration implements SiloAdministration
 {

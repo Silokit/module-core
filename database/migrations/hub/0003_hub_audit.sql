@@ -1,5 +1,5 @@
 -- Hub audit stream (spec 9.1): Hub-level and Silo lifecycle actions. Append-only, hash-chained.
--- Migrations only add. UNTESTED until PostgreSQL integration tests run.
+-- Migrations only add.
 CREATE TABLE silokit_hub_audit_records (
     sequence      numeric(20) PRIMARY KEY CHECK (sequence >= 1),
     audit_id      text        NOT NULL UNIQUE,

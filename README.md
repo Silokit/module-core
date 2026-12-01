@@ -57,13 +57,14 @@ from the Silo resolver (spec 3.3).
 | `Http\RequestHeaders`, `Http\ErrorResponder` | Contract headers (IDs validated, never silently replaced; `X-Silo-Id` only a hint; `Idempotency-Key` per the contract pattern) and `application/problem+json` errors that never leak internal messages |
 | `Audit\AuditRecorder` | Contract audit records (validated against the JSON Schema), hash-chained per Silo stream, sequence conflicts retried, never-log fields redacted at any depth, outages become `AUDIT_UNAVAILABLE` |
 
-## Written but NOT yet run against PostgreSQL
+## PostgreSQL storage (verified on PostgreSQL 16)
 
-This code exists, parses, and has an integration suite, but **none of it has executed against a
-real database yet** (no PostgreSQL on the development machine). Treat it as unverified until CI's
-PostgreSQL job, or a local run with `SILOKIT_TEST_PG_DSN`, passes:
+Every adapter and migration below runs in the integration suite against a real PostgreSQL 16
+database: 17 tests, all passing on 1 Dec 2026. They were also checked for teeth: with row-level
+security removed, without the maintenance Silo context, or with a session-wide (not
+transaction-local) Silo setting, the suite fails.
 
-| Component | What it is meant to guarantee |
+| Component | What it guarantees |
 | --- | --- |
 | `database/migrations/hub`, `silo` | Hub tables; Silo tables with `silo_id` on every row and **forced row-level security**; audit append-only triggers; idempotency retention ≥ 90 days; outbox with lease token |
 | `Database\SiloTransaction` | Every Silo unit of work in one transaction with a transaction-local Silo setting, so pooled connections can't leak context |
@@ -80,16 +81,21 @@ PostgreSQL job, or a local run with `SILOKIT_TEST_PG_DSN`, passes:
 
 Integration tests (`tests/Integration`, group `pgsql`) cover cross-Silo access, pooled-connection
 leakage, audit immutability and races, idempotency atomicity across connections, outbox atomicity
-and relay retries, and Hub-backed resolution. They use a throwaway database and an application role
-**without superuser or BYPASSRLS**, since superusers ignore row-level security.
+and relay retries, consumer receipts, Hub-backed resolution, the Gate 1 acceptance flow, Silo
+lifecycle and erasure, post-restore reconciliation and Hub events. Each test class gets throwaway
+databases plus application and maintenance roles **without superuser or BYPASSRLS**, since
+superusers ignore row-level security.
 
 ```bash
+scripts/test-postgres.sh                          # Docker: PostgreSQL 16 + PHP 8.3 with pdo_pgsql
+# or against your own server:
 SILOKIT_TEST_PG_DSN='pgsql:host=localhost;port=5432;dbname=postgres' \
 SILOKIT_TEST_PG_USER=postgres SILOKIT_TEST_PG_PASSWORD=... composer test
 ```
 
 The role in that DSN must be able to create databases and roles. In CI, `SILOKIT_REQUIRE_PG=1`
-turns a missing database into a failure instead of a skip.
+turns a missing database into a failure instead of a skip. The script streams the code into the
+container with `tar` because Docker Desktop on Linux only shares the home directory by default.
 
 ## Not built yet
 
@@ -104,7 +110,7 @@ The logic above is storage-independent and tested with in-memory doubles that li
 - A broker `Publisher` for out-of-process consumers (in-process delivery exists).
 - Hub-scoped idempotency keys (the Silo store refuses them).
 - Recording idempotency completion atomically with the business effect.
-- Service provider and configuration, the Live Agent (`src/Core/Agent/`) and `bin/silokit`.
+- The Live Agent (`src/Core/Agent/`).
 
 **Storage adapters must read audit records back as JSON objects** (`json_decode($json, false)`);
 decoding `{}` to an array changes the hash.

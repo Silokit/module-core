@@ -11,7 +11,7 @@ use SiloKit\Contracts\Identifier\SiloId;
 /**
  * Transactional outbox (spec 7.1). Construct it with the PDO of the *current* SiloTransaction:
  * the event row commits or rolls back with the business change. Refuses to write outside a
- * transaction or for another Silo. UNTESTED against PostgreSQL until the integration suite runs.
+ * transaction or for another Silo.
  */
 final class PgOutbox implements Outbox
 {

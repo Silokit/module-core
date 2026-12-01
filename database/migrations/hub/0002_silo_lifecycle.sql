@@ -1,6 +1,5 @@
 -- Silo lifecycle in the Hub (spec 3.6, 9.2, 9.3; F4 principle, F5). Control entries and tombstones
 -- live outside the Silo data they govern and are append-only. Migrations only add.
--- UNTESTED until PostgreSQL integration tests run.
 
 CREATE TABLE silokit_control_entries (
     control_entry_id text        PRIMARY KEY CHECK (control_entry_id ~ '^ctl_[0-9A-HJKMNP-TV-Z]{26}$'),

@@ -1,5 +1,5 @@
 -- Silo Policy documents (spec 3.2, 8; contracts policy/document). At most one active document per
--- Silo; a Silo with none denies everything. Migrations only add. UNTESTED until PostgreSQL runs.
+-- Silo; a Silo with none denies everything. Migrations only add.
 CREATE TABLE silokit_policy_documents (
     silo_id     text        NOT NULL,
     policy_id   text        PRIMARY KEY CHECK (policy_id ~ '^pol_[0-9A-HJKMNP-TV-Z]{26}$'),

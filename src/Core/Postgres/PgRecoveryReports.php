@@ -6,7 +6,7 @@ namespace SiloKit\Core\Postgres;
 
 use SiloKit\Core\Recovery\RecoveryReports;
 
-/** Recovery reports in the Hub (hub migration 0004). UNTESTED against PostgreSQL until CI runs. */
+/** Recovery reports in the Hub (hub migration 0004). */
 final class PgRecoveryReports implements RecoveryReports
 {
     public function __construct(private readonly \PDO $hub)

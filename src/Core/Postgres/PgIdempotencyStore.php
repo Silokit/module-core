@@ -20,7 +20,6 @@ use SiloKit\Contracts\Context\SiloContext;
  *
  * Known limit: the business effect and complete() commit separately. A crash between them leaves
  * the key in_progress → IDEMPOTENCY_IN_PROGRESS → reconciliation. Safe (never twice), not automatic.
- * UNTESTED against PostgreSQL until the integration suite runs.
  */
 final class PgIdempotencyStore implements IdempotencyStore
 {

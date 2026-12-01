@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **PostgreSQL verified.** The whole suite, 17 integration tests included, passes against
+  PostgreSQL 16 (100 → 103 tests). Fixed the integration harness teardown (it called `unset()` on a
+  static property, so throwaway databases weren't dropped). Added integration tests for the last
+  unexercised adapters (recovery storage and reports, Hub outbox and Hub receipts) and
+  `scripts/test-postgres.sh`. Removed every "UNTESTED" marker. Earlier entries below that say
+  "written, not yet run" are superseded by this.
+
 - Policy engine (deny by default, Silo-bound, strict conditions, service principals by id), passing
   the contracts 0.2.0 policy-evaluation vectors.
 - Authorizer: audits denials and sensitive allows; fails closed when audit is unavailable.

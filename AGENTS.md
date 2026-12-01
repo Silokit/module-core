@@ -7,5 +7,7 @@
 - Never weaken a fail-closed path: denials stay denials, and sensitive actions without audit are
   refused. The tests check both; run `composer test`.
 - In-memory doubles belong in `tests/Doubles` only. Never ship one as a production store.
-- Don't claim storage, connection-pool isolation or the outbox work until their PostgreSQL
-  integration tests exist and pass.
+- Every PostgreSQL change needs an integration test, and `scripts/test-postgres.sh` must pass before
+  you say it works. Unit tests with doubles don't prove SQL.
+- Never edit a migration once it has been released; add a new one. (Before the first release they
+  have only been applied to throwaway test databases.)

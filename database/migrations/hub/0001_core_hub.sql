@@ -1,5 +1,5 @@
 -- SiloKit Core: Hub database (spec 2.4, 3.1). Identity and control plane only. Never money.
--- Migrations only add (spec 3.6). UNTESTED until PostgreSQL integration tests run.
+-- Migrations only add (spec 3.6).
 
 CREATE TABLE silokit_silos (
     silo_id          text        PRIMARY KEY
