@@ -96,11 +96,11 @@ final class PgHub
 
             public function find(SiloId $siloId): ?SiloRecord
             {
-                $q = $this->hub->prepare('SELECT status, placement_ref FROM silokit_silos WHERE silo_id = :id');
+                $q = $this->hub->prepare('SELECT status, placement_ref, registry_version FROM silokit_silos WHERE silo_id = :id');
                 $q->execute(['id' => $siloId->value]);
                 $row = $q->fetch();
 
-                return $row === false ? null : new SiloRecord($siloId, $row['status'], $row['placement_ref']);
+                return $row === false ? null : new SiloRecord($siloId, $row['status'], $row['placement_ref'], (int) $row['registry_version']);
             }
         };
     }

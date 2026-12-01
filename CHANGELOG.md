@@ -17,8 +17,13 @@
 - Kernel wiring and the Gate 1 acceptance test (in-memory storage). StoredPolicy (missing or
   unavailable policy denies). Contract HTTP headers and problem+json errors. Idempotency keys
   validated against the contract pattern.
-- 38 runnable tests on PHP 8.2–8.4; 11 PostgreSQL tests skip locally.
-- **Written, not yet run against PostgreSQL:** PgPolicyStore, PgAuditWriter, `Kernel::postgres()`,
+- Silo lifecycle: provisioning workflow, suspend/reactivate with control entries, F5 deletion with
+  preconditions and durable tombstones, erasure, and re-application after restore. Contract guards
+  enforced by `Guards`; compare-and-set with registry version; per-Silo event sequence.
+- 45 runnable tests on PHP 8.2–8.4; 13 PostgreSQL tests skip locally.
+- **Written, not yet run against PostgreSQL:** hub migration 0002 (control entries, tombstones,
+  workflows, legal holds, Hub outbox), PgSiloAdministration, PgSiloStorage, and a lifecycle
+  integration test that uses a non-superuser maintenance role. Earlier: PgPolicyStore, PgAuditWriter, `Kernel::postgres()`,
   migration 0002 (policy documents) and a PostgreSQL Gate 1 acceptance test. Earlier: Hub and Silo migrations (forced row-level security,
   append-only audit, outbox lease token), SiloTransaction, Migrator, PgHub, PgAuditLog,
   PgIdempotencyStore, PgOutbox and OutboxRelay, plus a 10-test PostgreSQL integration suite. Only

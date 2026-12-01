@@ -26,6 +26,8 @@ abstract class PgTestCase extends TestCase
     protected static string $siloDb;
     protected static string $appRole;
     protected static string $appPassword;
+    /** Maintenance role: may delete, but is still bound by row-level security (not superuser, no BYPASSRLS). */
+    protected static string $maintRole;
 
     public static function setUpBeforeClass(): void
     {
@@ -44,11 +46,13 @@ abstract class PgTestCase extends TestCase
         self::$siloDb = "silokit_silo_{$suffix}";
         self::$appRole = "silokit_app_{$suffix}";
         self::$appPassword = bin2hex(random_bytes(12));
+        self::$maintRole = "silokit_maint_{$suffix}";
 
         $root = self::connect($dsn);
         $root->exec('CREATE DATABASE ' . self::$hubDb);
         $root->exec('CREATE DATABASE ' . self::$siloDb);
         $root->exec('CREATE ROLE ' . self::$appRole . " LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '" . self::$appPassword . "'");
+        $root->exec('CREATE ROLE ' . self::$maintRole . " LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '" . self::$appPassword . "'");
 
         $migrations = \dirname(__DIR__, 2) . '/database/migrations';
         foreach (['hub' => self::$hubDb, 'silo' => self::$siloDb] as $kind => $db) {
@@ -57,6 +61,8 @@ abstract class PgTestCase extends TestCase
             $pdo->exec('GRANT USAGE ON SCHEMA public TO ' . self::$appRole);
             $pdo->exec('GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO ' . self::$appRole);
             $pdo->exec('REVOKE UPDATE ON silokit_migrations FROM ' . self::$appRole);
+            $pdo->exec('GRANT USAGE ON SCHEMA public TO ' . self::$maintRole);
+            $pdo->exec('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ' . self::$maintRole);
         }
         $silo = self::connect(self::withDb($dsn, self::$siloDb));
         $silo->exec('REVOKE UPDATE ON silokit_audit_records FROM ' . self::$appRole);
@@ -76,6 +82,7 @@ abstract class PgTestCase extends TestCase
             $root->exec("DROP DATABASE IF EXISTS {$db} WITH (FORCE)");
         }
         $root->exec('DROP ROLE IF EXISTS ' . self::$appRole);
+        $root->exec('DROP ROLE IF EXISTS ' . self::$maintRole);
     }
 
     /** Application-role connections, keyed by connection name, like production configuration. */

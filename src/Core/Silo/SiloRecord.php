@@ -13,6 +13,8 @@ final class SiloRecord
         public readonly SiloId $siloId,
         public readonly string $status,
         public readonly string $placementRef,
+        /** Incremented on every registry change; used for compare-and-set and event ordering. */
+        public readonly int $registryVersion = 1,
     ) {
     }
 }
