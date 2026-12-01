@@ -8,6 +8,7 @@ use SiloKit\Contracts\Audit\AuditResult;
 use SiloKit\Contracts\Audit\AuditWriter;
 use SiloKit\Contracts\Error\ErrorCode;
 use SiloKit\Contracts\Error\SiloKitException;
+use SiloKit\Contracts\Policy\Authorization;
 use SiloKit\Contracts\Policy\PolicyDecision;
 use SiloKit\Contracts\Policy\PolicyDecisionPoint;
 use SiloKit\Contracts\Policy\PolicyRequest;
@@ -17,7 +18,7 @@ use SiloKit\Contracts\Policy\PolicyRequest;
  * so is every allowed sensitive action. If the audit record can't be written, a sensitive action
  * is refused (AUDIT_UNAVAILABLE): no unaudited money, Policy, secret or deploy change.
  */
-final class Authorizer
+final class Authorizer implements Authorization
 {
     public function __construct(
         private readonly PolicyDecisionPoint $policy,
