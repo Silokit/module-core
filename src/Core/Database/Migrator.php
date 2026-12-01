@@ -8,6 +8,11 @@ namespace SiloKit\Core\Database;
  * Applies `NNNN_name.sql` files in order, each in its own transaction, recording a checksum.
  * Migrations only add (spec 3.6): destructive statements are refused before anything runs, and an
  * applied migration whose file has changed stops the run.
+ *
+ * Modules migrate in their own namespace ("module:ecommerce"), so their ids never collide with Core's
+ * or each other's. In a Silo database, every migration must leave every table that has a silo_id
+ * column under Core's forced row-level security (silokit_unprotected_tables(), silo migration 0004);
+ * otherwise it is rolled back.
  */
 final class Migrator
 {
@@ -42,8 +47,12 @@ final class Migrator
      * @return list<string> migrations applied by this run
      * @throws \RuntimeException on a destructive migration, a changed applied migration or a bad name
      */
-    public function migrate(\PDO $pdo, string $directory): array
+    public function migrate(\PDO $pdo, string $directory, string $namespace = ''): array
     {
+        if ($namespace !== '' && preg_match('/^module:[a-z][a-z0-9-]{1,63}$/D', $namespace) !== 1) {
+            throw new \InvalidArgumentException("Migration namespace must be 'module:<name>'.");
+        }
+        $prefix = $namespace === '' ? '' : "{$namespace}/";
         $files = glob(rtrim($directory, '/') . '/*.sql') ?: [];
         sort($files, SORT_STRING);
         $migrations = [];
@@ -56,11 +65,12 @@ final class Migrator
             if (($v = self::violations($sql)) !== []) {
                 throw new \RuntimeException("Migration {$id} is not additive: " . implode(', ', $v) . '.');
             }
-            $migrations[$id] = ['sql' => $sql, 'checksum' => hash('sha256', $sql)];
+            $migrations[$prefix . $id] = ['sql' => $sql, 'checksum' => hash('sha256', $sql)];
         }
 
         $pdo->exec('CREATE TABLE IF NOT EXISTS silokit_migrations (id text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())');
-        $applied = $pdo->query('SELECT id, checksum FROM silokit_migrations')->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $applied = array_filter($pdo->query('SELECT id, checksum FROM silokit_migrations')->fetchAll(\PDO::FETCH_KEY_PAIR),
+            static fn (string $id): bool => $prefix === '' ? !str_contains($id, '/') : str_starts_with($id, $prefix), ARRAY_FILTER_USE_KEY);
         foreach ($applied as $id => $checksum) {
             if (!isset($migrations[$id])) {
                 throw new \RuntimeException("Applied migration {$id} is missing from {$directory}.");
@@ -78,6 +88,7 @@ final class Migrator
             $pdo->beginTransaction();
             try {
                 $pdo->exec($m['sql']);
+                self::assertSilosIsolated($pdo, $id);
                 $pdo->prepare('INSERT INTO silokit_migrations (id, checksum) VALUES (?, ?)')->execute([$id, $m['checksum']]);
                 $pdo->commit();
             } catch (\Throwable $e) {
@@ -88,5 +99,17 @@ final class Migrator
         }
 
         return $ran;
+    }
+
+    private static function assertSilosIsolated(\PDO $pdo, string $id): void
+    {
+        if ($pdo->query("SELECT to_regproc('silokit_unprotected_tables') IS NOT NULL")->fetchColumn() !== true) {
+            return; // the Hub database, or a Silo database before silo migration 0004
+        }
+        $unprotected = $pdo->query('SELECT * FROM silokit_unprotected_tables()')->fetchAll(\PDO::FETCH_COLUMN);
+        if ($unprotected !== []) {
+            throw new \RuntimeException("Migration {$id} leaves tables without Silo isolation: " . implode(', ', $unprotected)
+                . ". Call silokit_protect_table() for each.");
+        }
     }
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.0-dev)
 
+- Module foundations for Gate 2 (D28): `PgSiloWork` implements contracts `SiloWork` (rows, Audit and
+  Outbox in one Silo transaction; per-Silo audit serialization; bounded retries on 40001/40P01).
+  Silo migration 0004: `silokit_protect_table()` and `silokit_unprotected_tables()`. `Migrator`
+  namespaces module migrations and refuses unprotected Silo tables; `Operations::migrateSiloModule()`.
+  4 PostgreSQL tests, each shown to fail with its safeguard removed.
 - Resolver and Authorizer report through contracts `SecurityEvent`. The resolver reports each
   credential use (when the request carries `credentialId` and a device id) and refuses a replayed
   credential (`UNAUTHENTICATED`); Silo-access denials now carry the address (smell 1).

@@ -90,6 +90,17 @@ final class Operations
         return (new Migrator())->migrate($this->maintenance->connectionFor($placementRef), "{$this->migrations}/silo");
     }
 
+    /**
+     * A module's Silo migrations, in its own namespace, after Core's. Every table they create with a
+     * silo_id column must be protected with silokit_protect_table(), or the migration is rolled back.
+     *
+     * @return list<string> migrations applied
+     */
+    public function migrateSiloModule(string $placementRef, string $module, string $directory): array
+    {
+        return (new Migrator())->migrate($this->maintenance->connectionFor($placementRef), $directory, "module:{$module}");
+    }
+
     public function lifecycle(?FinancialPosition $finances = null): SiloLifecycle
     {
         $hub = $this->hubMaintenance();
