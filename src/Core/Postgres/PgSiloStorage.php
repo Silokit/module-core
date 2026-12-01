@@ -6,7 +6,7 @@ namespace SiloKit\Core\Postgres;
 
 use SiloKit\Contracts\Identifier\SiloId;
 use SiloKit\Core\Database\Migrator;
-use SiloKit\Core\Database\PgConnections;
+use SiloKit\Core\Database\MaintenanceTransaction;
 use SiloKit\Core\Lifecycle\SiloStorage;
 use SiloKit\Core\Lifecycle\Tombstone;
 
@@ -21,17 +21,13 @@ final class PgSiloStorage implements SiloStorage
     /** Core tables erased for a Silo. Audit is deliberately absent: it is retained, never erased here. */
     public const ERASABLE = ['silokit_idempotency_records', 'silokit_outbox_messages', 'silokit_policy_documents'];
 
-    /** @param array<string, string> $maintenanceConnections placement_ref => connection name */
-    public function __construct(
-        private readonly PgConnections $connections,
-        private readonly array $maintenanceConnections,
-        private readonly string $siloMigrations,
-    ) {
+    public function __construct(private readonly MaintenanceTransaction $maintenance, private readonly string $siloMigrations)
+    {
     }
 
     public function prepare(SiloId $siloId, string $placementRef): void
     {
-        (new Migrator())->migrate($this->pdo($placementRef), $this->siloMigrations);
+        (new Migrator())->migrate($this->maintenance->connectionFor($placementRef), $this->siloMigrations);
     }
 
     public function apply(Tombstone $tombstone, string $placementRef): void
@@ -39,26 +35,12 @@ final class PgSiloStorage implements SiloStorage
         if ($tombstone->subjectType !== 'silo' || $tombstone->instruction !== 'erase') {
             throw new \DomainException("Tombstone {$tombstone->tombstoneId} ({$tombstone->subjectType}/{$tombstone->instruction}) needs a module eraser.");
         }
-        $pdo = $this->pdo($placementRef);
-        $pdo->beginTransaction();
-        try {
-            // Row-level security is FORCED, so it binds this role too: without the Silo setting every
-            // DELETE would match nothing and erasure would silently do nothing.
-            $pdo->prepare("SELECT set_config('silokit.silo_id', :silo, true)")->execute(['silo' => $tombstone->siloId->value]);
+        // MaintenanceTransaction sets the Silo context: row-level security is forced, so without it
+        // every DELETE would match nothing and erasure would silently do nothing.
+        $this->maintenance->run($placementRef, $tombstone->siloId, static function (\PDO $pdo) use ($tombstone): void {
             foreach (self::ERASABLE as $table) {
                 $pdo->prepare("DELETE FROM {$table} WHERE silo_id = :silo")->execute(['silo' => $tombstone->siloId->value]);
             }
-            $pdo->commit();
-        } catch (\Throwable $e) {
-            $pdo->rollBack();
-            throw $e;
-        }
-    }
-
-    private function pdo(string $placementRef): \PDO
-    {
-        $name = $this->maintenanceConnections[$placementRef] ?? throw new \RuntimeException("No maintenance connection for placement '{$placementRef}'.");
-
-        return $this->connections->get($name);
+        });
     }
 }

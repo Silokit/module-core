@@ -1,0 +1,145 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SiloKit\Core;
+
+use SiloKit\Contracts\Identifier\SiloId;
+use SiloKit\Contracts\Idempotency\Scope;
+use SiloKit\Contracts\Time\Clock;
+use SiloKit\Core\Audit\Checkpointer;
+use SiloKit\Core\Audit\CheckpointStore;
+use SiloKit\Core\Audit\CheckpointVerifier;
+use SiloKit\Core\Audit\FileCheckpointStore;
+use SiloKit\Core\Audit\FileSigningKeys;
+use SiloKit\Core\Audit\SigningKeys;
+use SiloKit\Core\Database\MaintenanceTransaction;
+use SiloKit\Core\Database\Migrator;
+use SiloKit\Core\Database\PgConnections;
+use SiloKit\Core\Event\OutboxRelay;
+use SiloKit\Core\Event\Publisher;
+use SiloKit\Core\Lifecycle\FinancialPosition;
+use SiloKit\Core\Lifecycle\SiloLifecycle;
+use SiloKit\Core\Postgres\PgAuditLog;
+use SiloKit\Core\Postgres\PgHub;
+use SiloKit\Core\Postgres\PgHubAuditLog;
+use SiloKit\Core\Postgres\PgOutboxStore;
+use SiloKit\Core\Postgres\PgRecoveryReports;
+use SiloKit\Core\Postgres\PgRecoveryStorage;
+use SiloKit\Core\Postgres\PgSiloAdministration;
+use SiloKit\Core\Postgres\PgSiloStorage;
+use SiloKit\Core\Recovery\FinancialRecovery;
+use SiloKit\Core\Recovery\Restorer;
+use SiloKit\Core\Recovery\SiloRestore;
+
+/**
+ * Operations wiring: migrations, Silo lifecycle, restore, audit checkpoints and the Hub outbox relay.
+ * Separate from the request Kernel because it needs privileged maintenance connections, which
+ * application servers should not hold. Configuration is validated at construction.
+ *
+ * Config: connections (name => dsn/username/password), hub_connection, hub_maintenance_connection,
+ * maintenance (placement_ref => connection), signing (keys_dir, key_ref), checkpoints_dir.
+ */
+final class Operations
+{
+    private readonly PgConnections $connections;
+    private readonly MaintenanceTransaction $maintenance;
+    private readonly string $migrations;
+
+    /** @param array<string, mixed> $config */
+    public function __construct(
+        private readonly array $config,
+        private readonly Kernel $kernel,
+        private readonly Clock $clock,
+        private readonly ?SigningKeys $keys = null,
+        private readonly ?CheckpointStore $checkpointStore = null,
+    ) {
+        $this->connections = new PgConnections($config['connections'] ?? []);
+        foreach (['hub_connection', 'hub_maintenance_connection'] as $key) {
+            if (!$this->connections->has((string) ($config[$key] ?? ''))) {
+                throw new \InvalidArgumentException("{$key} must name a configured connection.");
+            }
+        }
+        if ($config['hub_connection'] === $config['hub_maintenance_connection']) {
+            throw new \InvalidArgumentException('The Hub maintenance connection must use a different role from the application.');
+        }
+        foreach ($config['maintenance'] ?? [] as $placement => $name) {
+            if (!$this->connections->has($name) || $name === $config['hub_maintenance_connection']) {
+                throw new \InvalidArgumentException("Maintenance connection for '{$placement}' must be a configured Silo connection.");
+            }
+        }
+        $this->maintenance = new MaintenanceTransaction($this->connections, $config['maintenance'] ?? []);
+        $this->migrations = \dirname(__DIR__, 2) . '/database/migrations';
+    }
+
+    /** @return list<string> migrations applied */
+    public function migrateHub(): array
+    {
+        return (new Migrator())->migrate($this->hubMaintenance(), "{$this->migrations}/hub");
+    }
+
+    /** @return list<string> migrations applied */
+    public function migrateSilo(string $placementRef): array
+    {
+        return (new Migrator())->migrate($this->maintenance->connectionFor($placementRef), "{$this->migrations}/silo");
+    }
+
+    public function lifecycle(?FinancialPosition $finances = null): SiloLifecycle
+    {
+        $hub = $this->hubMaintenance();
+
+        return new SiloLifecycle(new PgSiloAdministration($hub, $this->clock), (new PgHub($hub))->silos(),
+            new PgSiloStorage($this->maintenance, "{$this->migrations}/silo"), $this->kernel->authorizer(), $this->kernel->modules(),
+            $this->clock, $finances);
+    }
+
+    public function restore(Restorer $restorer, ?FinancialRecovery $finances = null, bool $liveMoney = false): SiloRestore
+    {
+        $hub = $this->hubMaintenance();
+
+        return new SiloRestore($this->lifecycle(), (new PgHub($hub))->silos(), new PgSiloAdministration($hub, $this->clock), $restorer,
+            new PgRecoveryStorage($this->maintenance), $this->checkpointStore(), new CheckpointVerifier($this->signingKeys()),
+            new PgRecoveryReports($hub), $this->clock, $liveMoney, $finances);
+    }
+
+    /** @return array<string, mixed>|null the signed checkpoint, or null for an empty stream */
+    public function checkpointSilo(SiloId $siloId): ?array
+    {
+        $record = (new PgHub($this->hubMaintenance()))->silos()->find($siloId) ?? throw new \RuntimeException("Unknown Silo {$siloId}.");
+
+        return $this->maintenance->run($record->placementRef, $siloId,
+            fn (\PDO $pdo): ?array => $this->checkpointer()->checkpoint(Scope::silo($siloId), new PgAuditLog($pdo)));
+    }
+
+    /** @return array<string, mixed>|null */
+    public function checkpointHub(): ?array
+    {
+        return $this->checkpointer()->checkpoint(Scope::hub(), new PgHubAuditLog($this->hubMaintenance()));
+    }
+
+    public function hubRelay(Publisher $publisher): OutboxRelay
+    {
+        return new OutboxRelay(PgOutboxStore::hub($this->connections->get($this->config['hub_connection'])), $publisher);
+    }
+
+    public function signingKeys(): SigningKeys
+    {
+        return $this->keys ?? new FileSigningKeys((string) ($this->config['signing']['keys_dir'] ?? throw new \InvalidArgumentException('signing.keys_dir is not configured.')));
+    }
+
+    private function checkpointer(): Checkpointer
+    {
+        return new Checkpointer($this->signingKeys(), $this->checkpointStore(), $this->clock,
+            (string) ($this->config['signing']['key_ref'] ?? throw new \InvalidArgumentException('signing.key_ref is not configured.')));
+    }
+
+    private function checkpointStore(): CheckpointStore
+    {
+        return $this->checkpointStore ?? new FileCheckpointStore((string) ($this->config['checkpoints_dir'] ?? throw new \InvalidArgumentException('checkpoints_dir is not configured.')));
+    }
+
+    private function hubMaintenance(): \PDO
+    {
+        return $this->connections->get($this->config['hub_maintenance_connection']);
+    }
+}

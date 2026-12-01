@@ -26,7 +26,11 @@
 - Hub audit stream: lifecycle changes recorded atomically with the change.
 - Silo restore orchestration and the recovery report (contract rule recovery.order); lifecycle
   `beginRestore` / `finishRestore` via the contract cutover transitions.
-- 66 runnable tests on PHP 8.2–8.4; 13 PostgreSQL tests skip locally.
+- File-based signing keys and write-once checkpoint store; `AppConfig` for `silokit.yaml`;
+  `Operations` wiring; `bin/silokit` CLI; `SystemClock`; `MaintenanceTransaction` as the single
+  place operations code sets the Silo context.
+- The Hub connection now opens on first use, so the app boots while the Hub is briefly down.
+- 76 runnable tests on PHP 8.2–8.4; 13 PostgreSQL tests skip locally.
 - Fixed an assertion in the (unrun) idempotency integration test that compared messages instead
   of error codes and would have failed for the wrong reason.
 - **Written, not yet run against PostgreSQL:** hub migration 0004 (recovery reports),

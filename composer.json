@@ -20,14 +20,14 @@
     "prefer-stable": true,
     "require": {
         "php": "^8.2",
-        "composer/semver": "^3.4",
         "ext-pdo": "*",
-        "silokit/module-core-contracts": "^0.1@dev"
+        "composer/semver": "^3.4",
+        "silokit/module-core-contracts": "^0.1@dev",
+        "symfony/yaml": "^7.1"
     },
     "require-dev": {
         "opis/json-schema": "^2.3",
-        "phpunit/phpunit": "^11.5",
-        "symfony/yaml": "^7.1"
+        "phpunit/phpunit": "^11.5"
     },
     "autoload": {
         "psr-4": {
@@ -57,5 +57,8 @@
     },
     "suggest": {
         "ext-pdo_pgsql": "Required at runtime: PostgreSQL is the only supported Foundation v1 database (P13)."
-    }
+    },
+    "bin": [
+        "bin/silokit"
+    ]
 }

@@ -9,6 +9,7 @@ use SiloKit\Contracts\Identifier\Id;
 use SiloKit\Contracts\Identifier\IdType;
 use SiloKit\Contracts\Identifier\SiloId;
 use SiloKit\Core\Audit\AuditRecorder;
+use SiloKit\Core\Database\MaintenanceTransaction;
 use SiloKit\Core\Database\PgConnections;
 use SiloKit\Core\Lifecycle\ConcurrentChange;
 use SiloKit\Core\Lifecycle\SiloChange;
@@ -61,9 +62,8 @@ final class SiloLifecyclePgTest extends PgTestCase
                 VALUES ('SILO-LC-B', 'silo:SILO-LC-B', 'psn_x', 'op', 'sha256:" . str_repeat('1', 64) . "', 'sha256:" . str_repeat('2', 64) . "', 'completed')");
         });
         // A non-superuser maintenance role: row-level security still applies, as in production.
-        $storage = new PgSiloStorage(new PgConnections(['maint' => ['dsn' => self::withDb($dsn, self::$siloDb),
-            'username' => self::$maintRole, 'password' => self::$appPassword]]),
-            ['pl-main' => 'maint'], \dirname(__DIR__, 2) . '/database/migrations/silo');
+        $storage = new PgSiloStorage(new MaintenanceTransaction(new PgConnections(['maint' => ['dsn' => self::withDb($dsn, self::$siloDb),
+            'username' => self::$maintRole, 'password' => self::$appPassword]]), ['pl-main' => 'maint']), \dirname(__DIR__, 2) . '/database/migrations/silo');
         $tombstone = new Tombstone(Id::generate(IdType::Tombstone), SiloId::of('SILO-LC-B'), 'silo', 'SILO-LC-B', 'erase', 'plan', new \DateTimeImmutable(), null, 'aud_x');
         $rows = fn (string $table): int => (int) self::$admin->query("SELECT count(*) FROM {$table} WHERE silo_id = 'SILO-LC-B'")->fetchColumn();
 

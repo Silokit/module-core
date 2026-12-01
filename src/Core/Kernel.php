@@ -32,6 +32,10 @@ use SiloKit\Core\Silo\Resolver;
  */
 final class Kernel
 {
+    public const VERSION = '0.1.0';
+    /** silokit/contracts version this Core conforms to (contracts.lock.json). */
+    public const CONTRACTS_VERSION = '0.2.0';
+
     private readonly Authorizer $authorizer;
 
     public function __construct(
@@ -66,7 +70,7 @@ final class Kernel
             }
         }
 
-        $hub = new PgHub($connections->get($hubName));
+        $hub = new PgHub(static fn (): \PDO => $connections->get($hubName)); // connects on first use
         $tx = new SiloTransaction($connections);
         $placements = new class($placementMap) implements Placements {
             /** @param array<string, string> $map */
@@ -103,6 +107,16 @@ final class Kernel
     public function authorize(SiloContext $context, string $action, string $resourceType, ?string $resourceId = null, array $attributes = [], bool $sensitive = false): PolicyDecision
     {
         return $this->authorizer->authorize(new PolicyRequest($context, $action, $resourceType, $resourceId, $attributes), $sensitive);
+    }
+
+    public function authorizer(): Authorizer
+    {
+        return $this->authorizer;
+    }
+
+    public function modules(): Registry
+    {
+        return $this->modules;
     }
 
     public function transactions(): SiloTransaction

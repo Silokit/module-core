@@ -48,6 +48,9 @@ from the Silo resolver (spec 3.3).
 | Hub audit | Every lifecycle change writes a Hub audit record in the same Hub transaction: about the target Silo, by the platform operator; refused or concurrent changes leave none |
 | `Event\OutboxRelay` + `OutboxStore` | Storage-independent relay: backoff (2, 4, 8 … s, max 1 h), publish once, dead-letter after max attempts, stale lease holders can't settle. One relay for Silo and Hub outboxes |
 | `Recovery\SiloRestore`, `RecoveryReport` | Silo restore (spec 12.2): closes the Silo (`active → migrating`), restores through a `Restorer` port, re-applies tombstones, moves interrupted idempotency keys to `needs_reconciliation`, returns interrupted outbox messages to `pending`, and checks the audit chain against the latest signed checkpoint. Reopens only when access checks pass and one writable primary is confirmed. Money stays off until every check, the financial ones included, passes; without a financial module those stay `pending`, never faked. Report validates against the contract and is saved to the Hub |
+| `Audit\FileSigningKeys`, `FileCheckpointStore` | Local adapters for self-hosted installs: Ed25519 keys by `vault://` reference (secret keys must be 0600; no path escapes), and write-once checkpoint files (exclusive create, then read-only) |
+| `Config\AppConfig` | `silokit.yaml` per contract: `real_money` can never be enabled here; production requires Sniffer Dog `guard_dog`. Passes all three contract fixtures |
+| `Operations`, `bin/silokit` | Operations wiring (privileged maintenance connections kept apart from the app's, validated at boot) and the CLI: `config:check`, `keys:generate`, `migrate:hub`, `migrate:silo`, `audit:checkpoint`. Database errors are reported without connection details |
 | `Policy\StoredPolicy` | Uses the Silo's active policy document; no policy, or a policy store outage, means DENY |
 | `Http\RequestHeaders`, `Http\ErrorResponder` | Contract headers (IDs validated, never silently replaced; `X-Silo-Id` only a hint; `Idempotency-Key` per the contract pattern) and `application/problem+json` errors that never leak internal messages |
 | `Audit\AuditRecorder` | Contract audit records (validated against the JSON Schema), hash-chained per Silo stream, sequence conflicts retried, never-log fields redacted at any depth, outages become `AUDIT_UNAVAILABLE` |
@@ -93,8 +96,9 @@ The logic above is storage-independent and tested with in-memory doubles that li
 - A production `Restorer` (WAL archive + base backup, point-in-time recovery) and backup integrity
   checks; full-platform (Hub) recovery.
 - Erasers for module-owned tables, and `person_data` / `record_set` tombstones.
-- Real `SigningKeys` (vault) and `CheckpointStore` (object-lock storage) adapters, and a schedule that
-  checkpoints every stream.
+- Vault and object-lock adapters for production (file adapters exist for self-hosted installs), and a
+  schedule that checkpoints every stream.
+- An outbox `Publisher` (broker) and a CLI command to run the relays.
 - Hub-scoped idempotency keys (the Silo store refuses them).
 - Recording idempotency completion atomically with the business effect.
 - Service provider and configuration, the Live Agent (`src/Core/Agent/`) and `bin/silokit`.

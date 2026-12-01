@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace SiloKit\Core\Postgres;
 
 use SiloKit\Contracts\Identifier\SiloId;
-use SiloKit\Core\Database\PgConnections;
+use SiloKit\Core\Database\MaintenanceTransaction;
 use SiloKit\Core\Recovery\RecoveryStorage;
 
 /**
@@ -14,8 +14,7 @@ use SiloKit\Core\Recovery\RecoveryStorage;
  */
 final class PgRecoveryStorage implements RecoveryStorage
 {
-    /** @param array<string, string> $maintenanceConnections placement_ref => connection name */
-    public function __construct(private readonly PgConnections $connections, private readonly array $maintenanceConnections)
+    public function __construct(private readonly MaintenanceTransaction $maintenance)
     {
     }
 
@@ -41,18 +40,6 @@ final class PgRecoveryStorage implements RecoveryStorage
 
     private function inSilo(SiloId $siloId, string $placementRef, callable $work): mixed
     {
-        $name = $this->maintenanceConnections[$placementRef] ?? throw new \RuntimeException("No maintenance connection for placement '{$placementRef}'.");
-        $pdo = $this->connections->get($name);
-        $pdo->beginTransaction();
-        try {
-            $pdo->prepare("SELECT set_config('silokit.silo_id', :silo, true)")->execute(['silo' => $siloId->value]);
-            $result = $work($pdo);
-            $pdo->commit();
-
-            return $result;
-        } catch (\Throwable $e) {
-            $pdo->rollBack();
-            throw $e;
-        }
+        return $this->maintenance->run($placementRef, $siloId, $work);
     }
 }

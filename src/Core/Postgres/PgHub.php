@@ -20,21 +20,29 @@ use SiloKit\Core\Silo\SiloRegistry;
  */
 final class PgHub
 {
-    public function __construct(private readonly \PDO $hub)
+    /** @var \Closure(): \PDO */
+    private readonly \Closure $connect;
+
+    /**
+     * @param \PDO|\Closure(): \PDO $hub a connection, or a factory so nothing connects until first use
+     *        (boot must not fail while the Hub is briefly down; requests then fail closed)
+     */
+    public function __construct(\PDO|\Closure $hub)
     {
+        $this->connect = $hub instanceof \PDO ? static fn (): \PDO => $hub : $hub;
     }
 
     public function memberships(): MembershipDirectory
     {
-        return new class($this->hub) implements MembershipDirectory {
-            public function __construct(private readonly \PDO $hub)
+        return new class($this->connect) implements MembershipDirectory {
+            public function __construct(private readonly \Closure $hub)
             {
             }
 
             public function check(Id $personId, Id $personaId, SiloId $siloId, bool $live): ?MembershipCheck
             {
                 // Always a live read here; CachedMembershipDirectory provides the F7 window.
-                $q = $this->hub->prepare(
+                $q = ($this->hub)()->prepare(
                     'SELECT p.silo_id, p.role, p.status AS persona_status, n.status AS person_status
                        FROM silokit_personas p JOIN silokit_persons n ON n.person_id = p.person_id
                       WHERE p.persona_id = :persona AND p.person_id = :person',
@@ -60,14 +68,14 @@ final class PgHub
 
     public function servicePrincipals(): ServicePrincipalDirectory
     {
-        return new class($this->hub) implements ServicePrincipalDirectory {
-            public function __construct(private readonly \PDO $hub)
+        return new class($this->connect) implements ServicePrincipalDirectory {
+            public function __construct(private readonly \Closure $hub)
             {
             }
 
             public function find(Id $servicePrincipalId): ?ServicePrincipalGrant
             {
-                $q = $this->hub->prepare(
+                $q = ($this->hub)()->prepare(
                     'SELECT status, silo_id, array_to_json(permitted_actions) AS actions, expires_at
                        FROM silokit_service_principals WHERE service_principal_id = :id',
                 );
@@ -89,14 +97,14 @@ final class PgHub
 
     public function silos(): SiloRegistry
     {
-        return new class($this->hub) implements SiloRegistry {
-            public function __construct(private readonly \PDO $hub)
+        return new class($this->connect) implements SiloRegistry {
+            public function __construct(private readonly \Closure $hub)
             {
             }
 
             public function find(SiloId $siloId): ?SiloRecord
             {
-                $q = $this->hub->prepare('SELECT status, placement_ref, registry_version FROM silokit_silos WHERE silo_id = :id');
+                $q = ($this->hub)()->prepare('SELECT status, placement_ref, registry_version FROM silokit_silos WHERE silo_id = :id');
                 $q->execute(['id' => $siloId->value]);
                 $row = $q->fetch();
 
