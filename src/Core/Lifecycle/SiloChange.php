@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace SiloKit\Core\Lifecycle;
 
+use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Contracts\Event\EventEnvelope;
 use SiloKit\Contracts\Identifier\Id;
 use SiloKit\Contracts\Identifier\SiloId;
 
 /**
- * One atomic Hub change: a registry status transition plus the control entry, tombstone and events
- * that must commit with it (no distributed transaction is assumed, spec 3.6).
+ * One atomic Hub change: a registry status transition plus the control entry, tombstone, events and
+ * Hub audit record that must commit with it (no distributed transaction is assumed, spec 3.6).
  */
 final class SiloChange
 {
@@ -27,6 +28,8 @@ final class SiloChange
         public readonly string $actorRef,
         public readonly ?Tombstone $tombstone = null,
         public readonly array $events = [],
+        /** The operator, for the Hub audit record written in the same transaction. */
+        public readonly ?SiloContext $actor = null,
     ) {
     }
 }

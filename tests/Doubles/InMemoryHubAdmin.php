@@ -7,6 +7,7 @@ namespace SiloKit\Core\Tests\Doubles;
 use SiloKit\Contracts\Identifier\Id;
 use SiloKit\Contracts\Identifier\SiloId;
 use SiloKit\Core\Lifecycle\ConcurrentChange;
+use SiloKit\Core\Lifecycle\HubAudit;
 use SiloKit\Core\Lifecycle\SiloAdministration;
 use SiloKit\Core\Lifecycle\SiloChange;
 use SiloKit\Core\Lifecycle\Tombstone;
@@ -28,6 +29,12 @@ final class InMemoryHubAdmin implements SiloAdministration
     public array $legalHolds = [];
     /** @var (callable(): void)|null runs just before apply(), to simulate a concurrent writer */
     public $beforeApply = null;
+    public InMemoryAuditLog $hubAudit;
+
+    public function __construct()
+    {
+        $this->hubAudit = new InMemoryAuditLog();
+    }
 
     public function register(SiloId $siloId, string $kind, string $country, string $timezone, string $placementRef, Id $ownerPersonId, Id $ownerPersonaId): void
     {
@@ -47,6 +54,7 @@ final class InMemoryHubAdmin implements SiloAdministration
         if ($current === null || $current->status !== $change->from || $current->registryVersion !== $change->expectedVersion) {
             throw new ConcurrentChange();
         }
+        HubAudit::record($change, $this->hubAudit, new FixedClock());
         $this->silos[$change->siloId->value] = new SiloRecord($change->siloId, $change->to, $current->placementRef, $current->registryVersion + 1);
         if ($change->tombstone !== null) {
             $this->tombstones[$change->tombstone->tombstoneId->value] = $change->tombstone;

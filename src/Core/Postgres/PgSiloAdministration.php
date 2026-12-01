@@ -6,7 +6,9 @@ namespace SiloKit\Core\Postgres;
 
 use SiloKit\Contracts\Identifier\Id;
 use SiloKit\Contracts\Identifier\SiloId;
+use SiloKit\Contracts\Time\Clock;
 use SiloKit\Core\Lifecycle\ConcurrentChange;
+use SiloKit\Core\Lifecycle\HubAudit;
 use SiloKit\Core\Lifecycle\SiloAdministration;
 use SiloKit\Core\Lifecycle\SiloChange;
 use SiloKit\Core\Lifecycle\Tombstone;
@@ -17,7 +19,7 @@ use SiloKit\Core\Lifecycle\Tombstone;
  */
 final class PgSiloAdministration implements SiloAdministration
 {
-    public function __construct(private readonly \PDO $hub)
+    public function __construct(private readonly \PDO $hub, private readonly Clock $clock)
     {
     }
 
@@ -55,6 +57,7 @@ final class PgSiloAdministration implements SiloAdministration
                     'instruction' => $t->instruction, 'plan' => $t->retentionPlanRef, 'at' => $t->recordedAt->format(\DATE_RFC3339_EXTENDED), 'audit' => $t->auditId,
                 ]);
             }
+            HubAudit::record($change, new PgHubAuditLog($this->hub), $this->clock);
             foreach ($change->events as $event) {
                 $this->hub->prepare('INSERT INTO silokit_hub_outbox (event_id, event) VALUES (:id, :event::jsonb)')->execute([
                     'id' => $event->eventId->value,

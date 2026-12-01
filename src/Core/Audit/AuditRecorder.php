@@ -12,6 +12,7 @@ use SiloKit\Contracts\Error\ErrorCode;
 use SiloKit\Contracts\Error\SiloKitException;
 use SiloKit\Contracts\Identifier\Id;
 use SiloKit\Contracts\Identifier\IdType;
+use SiloKit\Contracts\Identifier\SiloId;
 use SiloKit\Contracts\Idempotency\Scope;
 use SiloKit\Contracts\Policy\Effect;
 use SiloKit\Contracts\Time\Clock;
@@ -42,7 +43,31 @@ final class AuditRecorder implements AuditWriter
         ?Effect $decision = null,
         ?string $policyVersion = null,
     ): string {
-        $stream = Scope::silo($context->siloId);
+        return $this->recordToStream(Scope::silo($context->siloId), $context, $context->siloId, $action, $resourceType, $resourceId,
+            $result, $reason, $before, $after, $decision, $policyVersion);
+    }
+
+    /**
+     * Writes to an explicit stream, e.g. the Hub stream for a platform operator's change to another
+     * Silo: the actor stays the operator (in their own Silo); `silo_id` is the Silo the record is about.
+     *
+     * @param array<string, mixed>|null $before
+     * @param array<string, mixed>|null $after
+     */
+    public function recordToStream(
+        Scope $stream,
+        SiloContext $context,
+        ?SiloId $subjectSilo,
+        string $action,
+        string $resourceType,
+        ?string $resourceId,
+        AuditResult $result,
+        ?string $reason = null,
+        ?array $before = null,
+        ?array $after = null,
+        ?Effect $decision = null,
+        ?string $policyVersion = null,
+    ): string {
         $p = $context->principal;
         $actor = $p->isService()
             ? ['kind' => 'service_principal', 'service_principal_id' => $p->servicePrincipalId->value, 'silo_id' => $context->siloId->value]
@@ -61,7 +86,7 @@ final class AuditRecorder implements AuditWriter
                     'person_id' => $p->personId?->value,
                     'persona_id' => $p->personaId?->value,
                     'service_principal_id' => $p->servicePrincipalId?->value,
-                    'silo_id' => $context->siloId->value,
+                    'silo_id' => $subjectSilo?->value,
                     'action' => $action,
                     'resource' => ['type' => $resourceType, 'id' => $resourceId],
                     'request_id' => $context->requestId->value,

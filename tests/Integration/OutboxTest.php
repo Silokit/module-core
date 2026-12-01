@@ -12,6 +12,7 @@ use SiloKit\Contracts\Time\Timestamp;
 use SiloKit\Core\Event\OutboxRelay;
 use SiloKit\Core\Event\Publisher;
 use SiloKit\Core\Postgres\PgOutbox;
+use SiloKit\Core\Postgres\PgOutboxStore;
 
 /** Spec 7.1 and 14.4: events commit with the business change; failed deliveries retry safely. */
 final class OutboxTest extends PgTestCase
@@ -68,18 +69,18 @@ final class OutboxTest extends PgTestCase
                 $this->published[] = $envelope['event_id'];
             }
         };
-        $relay = new OutboxRelay(self::tx(), $publisher, maxAttempts: 2);
+        $relay = new OutboxRelay(PgOutboxStore::silo(self::tx(), $context), $publisher, maxAttempts: 2);
 
-        self::assertSame(['published' => 0, 'retried' => 1, 'dead_lettered' => 0], $relay->runOnce($context));
+        self::assertSame(['published' => 0, 'retried' => 1, 'dead_lettered' => 0], $relay->runOnce());
         self::$admin->exec("UPDATE silokit_outbox_messages SET next_attempt_at = now() WHERE silo_id = 'SILO-RLY'"); // skip the backoff
-        self::assertSame(['published' => 1, 'retried' => 0, 'dead_lettered' => 0], $relay->runOnce($context));
-        self::assertSame(['published' => 0, 'retried' => 0, 'dead_lettered' => 0], $relay->runOnce($context), 'published once only');
+        self::assertSame(['published' => 1, 'retried' => 0, 'dead_lettered' => 0], $relay->runOnce());
+        self::assertSame(['published' => 0, 'retried' => 0, 'dead_lettered' => 0], $relay->runOnce(), 'published once only');
         self::assertCount(1, $publisher->published);
 
         self::tx()->run($context, fn (\PDO $p) => (new PgOutbox($p, $context->siloId))->add(self::event('SILO-RLY')));
         $publisher->failuresLeft = 99;
-        $relay->runOnce($context);
+        $relay->runOnce();
         self::$admin->exec("UPDATE silokit_outbox_messages SET next_attempt_at = now() WHERE silo_id = 'SILO-RLY' AND status = 'pending'");
-        self::assertSame(['published' => 0, 'retried' => 0, 'dead_lettered' => 1], $relay->runOnce($context));
+        self::assertSame(['published' => 0, 'retried' => 0, 'dead_lettered' => 1], $relay->runOnce());
     }
 }

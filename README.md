@@ -44,6 +44,9 @@ from the Silo resolver (spec 3.3).
 | `Kernel` | Wires Core from configuration; rejects inconsistent configuration at boot. **Gate 1 acceptance test** passes: an app resolves isolated Silos, gets authorized contexts, has Policy enforced and every decision audited |
 | `Lifecycle\SiloLifecycle` | Provision (recorded workflow; a failure ends in `provisioning_failed` + `needs_attention`, never silent), suspend, reactivate, order deletion and apply it, re-apply tombstones after a restore. Performed only by platform operators authorized in the platform-owned Silo, with live membership, never with a context inside the target Silo. Every contract guard enforced (`Guards`); compare-and-set on status and registry version; events sequenced per Silo |
 | Deletion (F5) | Refused unless there are no unsettled funds, no open disputes, no legal holds and a retention plan exists; refused outright if money modules are installed but no financial position can answer. Tombstone is durable before anything is erased |
+| `Audit\Checkpointer`, `CheckpointVerifier` | Ed25519-signed checkpoints of a stream head (key from the vault, stored write-once in independent storage; validated against the checkpoint schema). Verification detects a removed tail, edits, a checkpoint moved back, another key or another location |
+| Hub audit | Every lifecycle change writes a Hub audit record in the same Hub transaction: about the target Silo, by the platform operator; refused or concurrent changes leave none |
+| `Event\OutboxRelay` + `OutboxStore` | Storage-independent relay: backoff (2, 4, 8 … s, max 1 h), publish once, dead-letter after max attempts, stale lease holders can't settle. One relay for Silo and Hub outboxes |
 | `Policy\StoredPolicy` | Uses the Silo's active policy document; no policy, or a policy store outage, means DENY |
 | `Http\RequestHeaders`, `Http\ErrorResponder` | Contract headers (IDs validated, never silently replaced; `X-Silo-Id` only a hint; `Idempotency-Key` per the contract pattern) and `application/problem+json` errors that never leak internal messages |
 | `Audit\AuditRecorder` | Contract audit records (validated against the JSON Schema), hash-chained per Silo stream, sequence conflicts retried, never-log fields redacted at any depth, outages become `AUDIT_UNAVAILABLE` |
@@ -64,7 +67,8 @@ PostgreSQL job, or a local run with `SILOKIT_TEST_PG_DSN`, passes:
 | `Postgres\PgIdempotencyStore` | Atomic claim via `ON CONFLICT DO NOTHING`; keys stored only as SHA-256 |
 | `Postgres\PgPolicyStore`, `PgAuditWriter`, `Kernel::postgres()` | Active policy per Silo (migration 0002); each audit record in its own Silo transaction so denials survive a business rollback |
 | `Postgres\PgSiloAdministration`, `PgSiloStorage`, hub migration 0002 | Hub control journal and tombstones (append-only; a tombstone may only gain `applied_at`, once), workflows, legal holds, Hub outbox; erasure on a maintenance connection that sets the Silo context (row-level security is forced, even for it) and keeps audit records |
-| `Postgres\PgOutbox`, `Event\OutboxRelay` | Outbox rows commit with the business change; relay claims with `SKIP LOCKED`, retries with backoff, dead-letters, and settles only with its lease token |
+| `Postgres\PgHubAuditLog`, hub migration 0003 | Hub audit stream, append-only |
+| `Postgres\PgOutbox`, `PgOutboxStore` | Outbox rows commit with the business change; relay claims with `SKIP LOCKED`, retries with backoff, dead-letters, and settles only with its lease token |
 
 Integration tests (`tests/Integration`, group `pgsql`) cover cross-Silo access, pooled-connection
 leakage, audit immutability and races, idempotency atomicity across connections, outbox atomicity
@@ -84,10 +88,10 @@ turns a missing database into a failure instead of a skip.
 The logic above is storage-independent and tested with in-memory doubles that live only in
 `tests/`. Still to do:
 
-- A relay for the Hub outbox (lifecycle events are written to it but not yet published).
 - Basic backup and restore tooling (restore must call `reapplyAfterRestore()` before reopening).
 - Erasers for module-owned tables, and `person_data` / `record_set` tombstones.
-- Signed audit checkpoints in independent storage, and the Hub audit stream.
+- Real `SigningKeys` (vault) and `CheckpointStore` (object-lock storage) adapters, and a schedule that
+  checkpoints every stream.
 - Hub-scoped idempotency keys (the Silo store refuses them).
 - Recording idempotency completion atomically with the business effect.
 - Service provider and configuration, the Live Agent (`src/Core/Agent/`) and `bin/silokit`.

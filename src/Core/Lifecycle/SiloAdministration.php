@@ -19,7 +19,7 @@ interface SiloAdministration
 
     /**
      * Applies the change only if the Silo is still in $change->from at $change->expectedVersion
-     * (compare-and-set), bumping the version by one, together with
+     * (compare-and-set), bumping the version by one, and writes a Hub audit record for it, together with
      * its control entry, tombstone and events, in one Hub transaction.
      *
      * @throws ConcurrentChange when the Silo's status moved on

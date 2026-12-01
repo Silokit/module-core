@@ -113,7 +113,15 @@ final class SiloLifecycleTest extends TestCase
         self::assertSame('active', $this->siloStatus());
         self::assertSame(7, end($this->hub->changes)->events[0]->aggregateSequence);
 
+        $hub = $this->hub->hubAudit->records(\SiloKit\Contracts\Idempotency\Scope::hub());
+        self::assertSame(['SUSPEND', 'REACTIVATE'], array_column($hub, 'action'));
+        self::assertSame([self::SHOP, self::SHOP], array_column($hub, 'silo_id'), 'about the target Silo');
+        self::assertSame(self::PLATFORM, $hub[0]['actor']->silo_id, 'done by an operator in the platform Silo');
+        self::assertSame($entry->value, $hub[0]['after']->control_entry_id);
+        self::assertTrue(\SiloKit\Contracts\Audit\AuditChain::verify($hub));
+
         $this->expectCode(ErrorCode::InvalidTransition, fn () => $l->reactivate($this->operator, SiloId::of(self::SHOP), 'again'));
+        self::assertCount(2, $this->hub->hubAudit->records(\SiloKit\Contracts\Idempotency\Scope::hub()), 'refused changes leave no Hub record');
         $this->expectCode(ErrorCode::ValidationFailed, fn () => $l->suspend($this->operator, SiloId::of(self::SHOP), '  '));
     }
 
@@ -182,6 +190,9 @@ final class SiloLifecycleTest extends TestCase
         $l->applyDeletion($this->operator, $shop);
         self::assertSame('deleted', $this->siloStatus());
         self::assertSame(['apply:erase:' . self::SHOP . '@pl-1'], $this->storageCalls);
+        $hub = $this->hub->hubAudit->records(\SiloKit\Contracts\Idempotency\Scope::hub());
+        self::assertSame(['DELETE', 'DELETE'], array_column($hub, 'action'));
+        self::assertSame($tombstone->tombstoneId->value, $hub[0]['after']->tombstone_id, 'minimal deletion record stays in Hub audit');
         self::assertNotNull($this->hub->tombstones($shop)[0]->appliedAt);
 
         $l->applyDeletion($this->operator, $shop); // repeat: no-op
@@ -218,6 +229,7 @@ final class SiloLifecycleTest extends TestCase
         };
         $this->expectCode(ErrorCode::ConcurrencyConflict, fn () => $l->suspend($this->operator, SiloId::of(self::SHOP), 'race'));
         self::assertSame('active', $this->siloStatus());
+        self::assertSame([], $this->hub->hubAudit->records(\SiloKit\Contracts\Idempotency\Scope::hub()));
     }
 
     public function testGuardsMustAllBeCheckedAndPass(): void

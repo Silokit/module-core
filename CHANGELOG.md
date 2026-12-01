@@ -20,8 +20,13 @@
 - Silo lifecycle: provisioning workflow, suspend/reactivate with control entries, F5 deletion with
   preconditions and durable tombstones, erasure, and re-application after restore. Contract guards
   enforced by `Guards`; compare-and-set with registry version; per-Silo event sequence.
-- 45 runnable tests on PHP 8.2–8.4; 13 PostgreSQL tests skip locally.
-- **Written, not yet run against PostgreSQL:** hub migration 0002 (control entries, tombstones,
+- Outbox relay on a storage port (unit-tested retry, backoff, dead-letter, lease races); one relay
+  for Silo and Hub outboxes via `PgOutboxStore::silo()` / `::hub()`.
+- Signed audit checkpoints (Ed25519) and verification that detects a removed tail; schema-validated.
+- Hub audit stream: lifecycle changes recorded atomically with the change.
+- 54 runnable tests on PHP 8.2–8.4; 13 PostgreSQL tests skip locally.
+- **Written, not yet run against PostgreSQL:** hub migration 0003 (Hub audit), PgHubAuditLog,
+  PgOutboxStore. Earlier: hub migration 0002 (control entries, tombstones,
   workflows, legal holds, Hub outbox), PgSiloAdministration, PgSiloStorage, and a lifecycle
   integration test that uses a non-superuser maintenance role. Earlier: PgPolicyStore, PgAuditWriter, `Kernel::postgres()`,
   migration 0002 (policy documents) and a PostgreSQL Gate 1 acceptance test. Earlier: Hub and Silo migrations (forced row-level security,

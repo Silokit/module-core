@@ -26,18 +26,20 @@ final class SiloLifecyclePgTest extends PgTestCase
         $dsn = (string) getenv('SILOKIT_TEST_PG_DSN');
         $hub = self::connect(self::withDb($dsn, self::$hubDb)); // maintenance role
         $hub->exec("INSERT INTO silokit_silos (silo_id, kind, status, country, timezone, placement_ref) VALUES ('SILO-LC-A', 'tenant', 'active', 'ZA', 'Africa/Johannesburg', 'pl-main')");
-        $admin = new PgSiloAdministration($hub);
+        $admin = new PgSiloAdministration($hub, new FixedClock());
         $silo = SiloId::of('SILO-LC-A');
         $tombstone = new Tombstone(Id::generate(IdType::Tombstone), $silo, 'silo', 'SILO-LC-A', 'erase', 'plan-za-7y', new \DateTimeImmutable(), null, (string) Id::generate(IdType::Audit));
 
-        $admin->apply(new SiloChange($silo, 1, 'active', 'deleting', Id::generate(IdType::ControlEntry), 'DELETE', 'closing', 'psn_x', $tombstone));
+        $operator = self::context('SILO-PLATFORM', ['platform_operator']);
+        $admin->apply(new SiloChange($silo, 1, 'active', 'deleting', Id::generate(IdType::ControlEntry), 'DELETE', 'closing', 'psn_x', $tombstone, [], $operator));
         try {
-            $admin->apply(new SiloChange($silo, 1, 'active', 'suspended', Id::generate(IdType::ControlEntry), 'SUSPEND', 'stale', 'psn_y'));
+            $admin->apply(new SiloChange($silo, 1, 'active', 'suspended', Id::generate(IdType::ControlEntry), 'SUSPEND', 'stale', 'psn_y', null, [], $operator));
             self::fail('Stale change applied.');
         } catch (ConcurrentChange) {
         }
         self::assertSame(['deleting', 2], array_values($hub->query("SELECT status, registry_version FROM silokit_silos WHERE silo_id = 'SILO-LC-A'")->fetch(\PDO::FETCH_NUM)));
 
+        self::assertSame(1, (int) $hub->query("SELECT count(*) FROM silokit_hub_audit_records WHERE silo_id = 'SILO-LC-A'")->fetchColumn(), 'one Hub audit record; none for the refused change');
         $admin->markApplied($tombstone->tombstoneId, new \DateTimeImmutable());
         foreach (["UPDATE silokit_tombstones SET instruction = 'retain_restricted'", 'DELETE FROM silokit_tombstones', "UPDATE silokit_control_entries SET reason = 'x'"] as $sql) {
             try {

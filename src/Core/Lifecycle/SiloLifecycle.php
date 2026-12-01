@@ -114,7 +114,7 @@ final class SiloLifecycle
 
         $this->apply(new SiloChange($siloId, $record->registryVersion, $current, 'deleting', Id::generate(IdType::ControlEntry), 'DELETE', $reason,
             $operator->principal->id()->value, $tombstone, [$this->event($operator, $siloId, $record->registryVersion + 1, 'SiloDeletionOrdered',
-                ['silo_id' => $siloId->value, 'tombstone_id' => $tombstone->tombstoneId->value])]));
+                ['silo_id' => $siloId->value, 'tombstone_id' => $tombstone->tombstoneId->value])], $operator));
 
         return $tombstone;
     }
@@ -184,7 +184,7 @@ final class SiloLifecycle
         }
         Guards::enforce($this->machine->require($from, $to, $trigger), $guards);
         $events = $event === null ? [] : [$this->event($operator, $siloId, $record->registryVersion + 1, $event[0], $event[1])];
-        $this->apply(new SiloChange($siloId, $record->registryVersion, $from, $to, $controlEntry, $action, $reason, $operator->principal->id()->value, null, $events));
+        $this->apply(new SiloChange($siloId, $record->registryVersion, $from, $to, $controlEntry, $action, $reason, $operator->principal->id()->value, null, $events, $operator));
     }
 
     private function apply(SiloChange $change): void
