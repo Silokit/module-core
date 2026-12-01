@@ -1,0 +1,47 @@
+{
+    "name": "silokit/module-core",
+    "description": "SiloKit Core: the SiloKit facade, Module Registry, Policy engine and Core orchestration. Applications require only this package.",
+    "type": "library",
+    "license": "proprietary",
+    "keywords": ["silokit", "multi-tenant", "policy", "audit", "module-registry"],
+    "repositories": [
+        {"type": "vcs", "url": "https://github.com/Silokit/module-core-contracts"}
+    ],
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "require": {
+        "php": "^8.2",
+        "composer/semver": "^3.4",
+        "silokit/module-core-contracts": "^0.1@dev"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.5",
+        "symfony/yaml": "^7.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "SiloKit\\Core\\": "src/Core/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "SiloKit\\Core\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "conformance": "phpunit --testsuite conformance"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-main": "0.1.x-dev"
+        },
+        "silokit": {
+            "module-type": "core",
+            "contracts-version": "0.2.0"
+        }
+    }
+}

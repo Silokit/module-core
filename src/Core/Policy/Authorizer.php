@@ -1,0 +1,71 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SiloKit\Core\Policy;
+
+use SiloKit\Contracts\Audit\AuditWriter;
+use SiloKit\Contracts\Error\ErrorCode;
+use SiloKit\Contracts\Error\SiloKitException;
+use SiloKit\Contracts\Policy\PolicyDecision;
+use SiloKit\Contracts\Policy\PolicyDecisionPoint;
+use SiloKit\Contracts\Policy\PolicyRequest;
+
+/**
+ * The one entry point business code uses to authorize (spec 2.5, 8). Every denial is audited, and
+ * so is every allowed sensitive action. If the audit record can't be written, a sensitive action
+ * is refused (AUDIT_UNAVAILABLE): no unaudited money, Policy, secret or deploy change.
+ */
+final class Authorizer
+{
+    public function __construct(
+        private readonly PolicyDecisionPoint $policy,
+        private readonly AuditWriter $audit,
+    ) {
+    }
+
+    /** @throws SiloKitException POLICY_DENIED or AUDIT_UNAVAILABLE */
+    public function authorize(PolicyRequest $request, bool $sensitive = false): PolicyDecision
+    {
+        $decision = $this->policy->decide($request);
+
+        if (!$decision->allowed()) {
+            $this->tryRecord($request, $decision, 'denied');
+
+            throw new SiloKitException(ErrorCode::PolicyDenied, 'Denied by Policy.');
+        }
+
+        if ($sensitive) {
+            try {
+                $this->record($request, $decision, 'allowed');
+            } catch (\Throwable $e) {
+                throw new SiloKitException(ErrorCode::AuditUnavailable, 'Sensitive action refused: audit unavailable.', $e);
+            }
+        }
+
+        return $decision;
+    }
+
+    /** A denial stands even if its audit record fails; the failure must not turn into an allow. */
+    private function tryRecord(PolicyRequest $request, PolicyDecision $decision, string $result): void
+    {
+        try {
+            $this->record($request, $decision, $result);
+        } catch (\Throwable) {
+            // Denied either way. Operators see the audit outage through AuditWriter's own alerting.
+        }
+    }
+
+    private function record(PolicyRequest $request, PolicyDecision $decision, string $result): void
+    {
+        $this->audit->record(
+            $request->context,
+            $request->action,
+            $request->resourceType,
+            $request->resourceId,
+            $result,
+            $decision->reason,
+            decisionId: $decision->decisionId->value,
+        );
+    }
+}

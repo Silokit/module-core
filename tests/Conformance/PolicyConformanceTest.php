@@ -1,0 +1,42 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SiloKit\Core\Tests\Conformance;
+
+use SiloKit\Contracts\Identifier\Id;
+use SiloKit\Contracts\Identifier\IdType;
+use SiloKit\Contracts\Policy\PolicyRequest;
+use SiloKit\Core\Module\ModuleManifest;
+use SiloKit\Core\Policy\PolicyDocument;
+use SiloKit\Core\Policy\PolicyEngine;
+use SiloKit\Core\Tests\Contexts;
+
+final class PolicyConformanceTest extends ContractsTestCase
+{
+    public function testPolicyEvaluationVectors(): void
+    {
+        $vectors = self::json('conformance/vectors/policy-evaluation.json');
+        $engine = new PolicyEngine(PolicyDocument::fromContract([
+            'policy_id' => (string) Id::generate(IdType::Policy),
+            'version' => '1.0.0',
+            'silo_id' => 'SILO-MY-FAKA-ZA',
+            'rules' => $vectors['rules'],
+        ]));
+
+        foreach ($vectors['cases'] as $case) {
+            $r = $case['request'];
+            $context = isset($r['service_principal_id'])
+                ? Contexts::service(Id::of(IdType::ServicePrincipal, $r['service_principal_id']))
+                : Contexts::persona([$r['role']]);
+            $decision = $engine->decide(new PolicyRequest($context, $r['action'], $r['resource_type'], null, $r['attributes'] ?? []));
+            self::assertSame($case['effect'], $decision->effect->value, $case['name']);
+        }
+    }
+
+    public function testValidPolicyAndManifestFixturesLoad(): void
+    {
+        $manifest = ModuleManifest::fromContract(self::json('fixtures/valid/module__manifest__stokvel.json'));
+        self::assertSame('stokvel', $manifest->name);
+    }
+}
