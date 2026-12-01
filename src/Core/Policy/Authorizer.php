@@ -12,6 +12,7 @@ use SiloKit\Contracts\Policy\Authorization;
 use SiloKit\Contracts\Policy\PolicyDecision;
 use SiloKit\Contracts\Policy\PolicyDecisionPoint;
 use SiloKit\Contracts\Policy\PolicyRequest;
+use SiloKit\Contracts\Security\SecuritySignals;
 
 /**
  * The one entry point business code uses to authorize (spec 2.5, 8). Every denial is audited, and
@@ -23,6 +24,8 @@ final class Authorizer implements Authorization
     public function __construct(
         private readonly PolicyDecisionPoint $policy,
         private readonly AuditWriter $audit,
+        /** Optional: Sniffer Dog is told about denials (repeated denials are smell 6). */
+        private readonly ?SecuritySignals $signals = null,
     ) {
     }
 
@@ -33,6 +36,11 @@ final class Authorizer implements Authorization
 
         if (!$decision->allowed()) {
             $this->tryRecord($request, $decision, AuditResult::Denied);
+            try {
+                $this->signals?->observe('policy_denied', $request->context->siloId, ['principal' => $request->context->principal->id()->value]);
+            } catch (\Throwable) {
+                // Reporting never turns a denial into anything else.
+            }
 
             throw new SiloKitException(ErrorCode::PolicyDenied, 'Denied by Policy.');
         }

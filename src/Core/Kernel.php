@@ -10,6 +10,7 @@ use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Contracts\Context\SiloResolver;
 use SiloKit\Contracts\Policy\PolicyDecision;
 use SiloKit\Contracts\Policy\PolicyRequest;
+use SiloKit\Contracts\Security\SecuritySignals;
 use SiloKit\Contracts\Time\Clock;
 use SiloKit\Core\Database\PgConnections;
 use SiloKit\Core\Database\SiloTransaction;
@@ -44,8 +45,9 @@ final class Kernel
         AuditWriter $audit,
         private readonly Registry $modules,
         private readonly ?SiloTransaction $transactions = null,
+        ?SecuritySignals $signals = null,
     ) {
-        $this->authorizer = new Authorizer(new StoredPolicy($policies), $audit);
+        $this->authorizer = new Authorizer(new StoredPolicy($policies), $audit, $signals);
     }
 
     /**
@@ -56,7 +58,7 @@ final class Kernel
      *              hub_connection: string, placements: array<string, string>} $config
      * @throws \InvalidArgumentException on inconsistent configuration (fails at boot, not mid-request)
      */
-    public static function postgres(array $config, Registry $modules, Clock $clock): self
+    public static function postgres(array $config, Registry $modules, Clock $clock, ?SecuritySignals $signals = null): self
     {
         $connections = new PgConnections($config['connections'] ?? []);
         $hubName = $config['hub_connection'] ?? '';
@@ -85,11 +87,12 @@ final class Kernel
         };
 
         return new self(
-            new Resolver(new CachedMembershipDirectory($hub->memberships(), $clock), $hub->servicePrincipals(), $hub->silos(), $placements, $clock),
+            new Resolver(new CachedMembershipDirectory($hub->memberships(), $clock), $hub->servicePrincipals(), $hub->silos(), $placements, $clock, $signals),
             new PgPolicyStore($tx),
             new PgAuditWriter($tx, $clock),
             $modules,
             $tx,
+            $signals,
         );
     }
 

@@ -11,6 +11,8 @@ use SiloKit\Contracts\Error\ContractViolation;
 use SiloKit\Contracts\Error\ErrorCode;
 use SiloKit\Contracts\Error\SiloKitException;
 use SiloKit\Contracts\Identifier\SiloId;
+use SiloKit\Contracts\Security\SecuritySignals;
+use SiloKit\Contracts\Security\SignalDecision;
 use SiloKit\Contracts\Time\Clock;
 
 /**
@@ -26,10 +28,51 @@ final class Resolver implements SiloResolver
         private readonly SiloRegistry $silos,
         private readonly Placements $placements,
         private readonly Clock $clock,
+        /** Optional: Sniffer Dog. Rate checks fail open if it errors; denials stay denials. */
+        private readonly ?SecuritySignals $signals = null,
     ) {
     }
 
     public function resolve(AuthenticatedRequest $request, bool $requireLiveMembership = false): SiloContext
+    {
+        $this->rateCheck($request);
+        try {
+            return $this->resolveVerified($request, $requireLiveMembership);
+        } catch (SiloKitException $e) {
+            if (\in_array($e->errorCode, [ErrorCode::SiloAccessDenied, ErrorCode::PersonaInvalid, ErrorCode::Unauthenticated], true)) {
+                $this->report('silo_access_denied', ['principal' => $request->principal->id()->value]);
+            }
+            throw $e;
+        }
+    }
+
+    private function rateCheck(AuthenticatedRequest $request): void
+    {
+        $ip = $request->security->ip;
+        if ($this->signals === null || $ip === null || $ip === '') {
+            return;
+        }
+        try {
+            $decision = $this->signals->observe('request', null, ['ip' => $ip]);
+        } catch (\Throwable) {
+            return; // Sniffer Dog unavailable: don't take the platform down with it (spec 10)
+        }
+        if ($decision === SignalDecision::Block) {
+            throw new SiloKitException(ErrorCode::RateLimited, 'Too many requests.');
+        }
+    }
+
+    /** @param array<string, string> $attributes */
+    private function report(string $type, array $attributes): void
+    {
+        try {
+            $this->signals?->observe($type, null, $attributes);
+        } catch (\Throwable) {
+            // Reporting must never change the outcome.
+        }
+    }
+
+    private function resolveVerified(AuthenticatedRequest $request, bool $requireLiveMembership): SiloContext
     {
         $siloId = $this->requestedSilo($request->requestedSiloId);
         $principal = $request->principal;

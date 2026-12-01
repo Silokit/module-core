@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.0-dev)
 
+- Sniffer Dog signals: the resolver rate-checks each request by address (a block verdict becomes
+  `RATE_LIMITED` before resolution) and reports denied Silo access; the Authorizer reports policy
+  denials. Optional `SecuritySignals`; if Sniffer Dog errors, rate checks fail open and denials stay
+  denials.
 - **PostgreSQL verified.** The whole suite, 17 integration tests included, passes against
   PostgreSQL 16 (100 → 103 tests). Fixed the integration harness teardown (it called `unset()` on a
   static property, so throwaway databases weren't dropped). Added integration tests for the last
