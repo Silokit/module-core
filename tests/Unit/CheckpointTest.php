@@ -83,8 +83,8 @@ final class CheckpointTest extends TestCase
         try {
             $this->checkpointer->checkpoint($this->stream, $this->log);
             self::fail('Overwrote a checkpoint.');
-        } catch (\RuntimeException) {
-            $this->addToAssertionCount(1);
+        } catch (\RuntimeException $e) {
+            self::assertNotInstanceOf(\PHPUnit\Framework\AssertionFailedError::class, $e, 'fail() is a RuntimeException too');
         }
         $this->expectException(\InvalidArgumentException::class);
         new Checkpointer($this->keys, $this->store, new FixedClock(), '/etc/silokit/signing.key');

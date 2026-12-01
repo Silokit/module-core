@@ -59,8 +59,8 @@ final class FileAuditAdaptersTest extends TestCase
         try {
             $keys->generate(self::KEY);
             self::fail('Overwrote a key.');
-        } catch (\RuntimeException) {
-            $this->addToAssertionCount(1);
+        } catch (\RuntimeException $e) {
+            self::assertNotInstanceOf(\PHPUnit\Framework\AssertionFailedError::class, $e, 'fail() is a RuntimeException too');
         }
         chmod("{$this->dir}/keys/audit/checkpoint-2026.sk", 0644);
         try {
@@ -98,8 +98,8 @@ final class FileAuditAdaptersTest extends TestCase
             try {
                 $store->put($bad);
                 self::fail('Accepted ' . $bad['immutable_copy_ref']);
-            } catch (\RuntimeException) {
-                $this->addToAssertionCount(1);
+            } catch (\RuntimeException $e) {
+                self::assertNotInstanceOf(\PHPUnit\Framework\AssertionFailedError::class, $e, 'fail() is a RuntimeException too');
             }
         }
         // Exclusive create is the primary guard, not just the read-only mode: even if the file is
