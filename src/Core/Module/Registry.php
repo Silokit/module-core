@@ -67,6 +67,12 @@ final class Registry implements ModuleRegistry
         return array_keys($this->modules);
     }
 
+    /** @return list<array{manifest: ModuleManifest, extension: ?Extension}> the installed set, for re-checking with a candidate */
+    public function entries(): array
+    {
+        return array_values($this->modules);
+    }
+
     public function manifest(string $name): ModuleManifest
     {
         return $this->modules[$name]['manifest'] ?? throw ModuleNotInstalled::named($name);

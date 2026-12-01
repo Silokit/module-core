@@ -2,6 +2,18 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Module installation** (spec 5.5, contracts module-installation lifecycle). `Module\Installer`
+  installs an exact version only, as an authorized and audited `INSTALL` on `module`, and checks
+  every contract guard: `pinned_version`, `signature` (artifact digest computed locally; provenance
+  verified with Ed25519 against a trusted release key), `approved_source`, `compatible` and
+  `no_cycles` (the whole module set with the candidate must pass the Registry) and
+  `security_scan_passed` (our `ModuleSecurityScan` decides; the provenance claim must agree but
+  never replaces it). Failures end in `rejected` with `MODULE_UNTRUSTED` or `MODULE_INCOMPATIBLE`.
+  Ports: `ArtifactSource`, `ReleaseKeys`, `InstallationStore`; `Registry::entries()`.
+  `Postgres\PgInstallationStore` and hub migration 0006: the database enforces the lifecycle
+  (starts `requested`, contract transitions only, identity and digest fixed, never deleted), and
+  `ModuleInstalled` commits with the record through the Hub outbox. 11 unit tests (all 11 guard
+  mutants killed) and 3 integration tests; 121 tests pass on PostgreSQL 16.
 - Sniffer Dog signals: the resolver rate-checks each request by address (a block verdict becomes
   `RATE_LIMITED` before resolution) and reports denied Silo access; the Authorizer reports policy
   denials. Optional `SecuritySignals`; if Sniffer Dog errors, rate checks fail open and denials stay
