@@ -10,6 +10,16 @@ build time only on [`silokit/module-core-contracts`](https://github.com/Silokit/
 **0.2.0** (pinned in `contracts.lock.json`). Not released. Not production software.
 
 ```php
+// Boot once, from configuration (credentials from environment or vault):
+$kernel = Kernel::postgres($config, $registry, $clock);
+
+// Every request (spec 3.3):
+$context = $kernel->context($authenticatedRequest, live: $isMoneyOrAdmin); // isolated, verified Silo
+$kernel->authorize($context, 'CONFIRM', 'order', $orderId, ['is_owner' => $isOwner]); // Policy + Audit
+$kernel->transactions()->run($context, fn (PDO $pdo) => /* business work */ null);
+```
+
+```php
 use SiloKit\Core\SiloKit;
 
 $kit = new SiloKit(siloId: 'SILO-MY-FAKA-ZA', modules: $registry);
@@ -31,6 +41,9 @@ from the Silo resolver (spec 3.3).
 | `Silo\Resolver` | Spec 3.3: membership first, then Silo status, so non-members learn nothing (missing, suspended and foreign Silos look the same). Roles come from the Hub. A Hub answer about another subject is rejected. Service principals act in exactly one Silo. Hub outages fail closed |
 | `Silo\CachedMembershipDirectory` | F7: membership reused for at most 60 s, never for live (money/admin) checks; only "member" answers are cached |
 | `Idempotency\IdempotentExecutor` | Claim, run, complete. Duplicates get the stored result; changed payloads conflict; an interrupted run needs reconciliation and is never re-run; a proven no-effect failure replays as the same error |
+| `Kernel` | Wires Core from configuration; rejects inconsistent configuration at boot. **Gate 1 acceptance test** passes: an app resolves isolated Silos, gets authorized contexts, has Policy enforced and every decision audited |
+| `Policy\StoredPolicy` | Uses the Silo's active policy document; no policy, or a policy store outage, means DENY |
+| `Http\RequestHeaders`, `Http\ErrorResponder` | Contract headers (IDs validated, never silently replaced; `X-Silo-Id` only a hint; `Idempotency-Key` per the contract pattern) and `application/problem+json` errors that never leak internal messages |
 | `Audit\AuditRecorder` | Contract audit records (validated against the JSON Schema), hash-chained per Silo stream, sequence conflicts retried, never-log fields redacted at any depth, outages become `AUDIT_UNAVAILABLE` |
 
 ## Written but NOT yet run against PostgreSQL
@@ -47,6 +60,7 @@ PostgreSQL job, or a local run with `SILOKIT_TEST_PG_DSN`, passes:
 | `Postgres\PgHub` | Membership, service principal and Silo registry reads |
 | `Postgres\PgAuditLog` | Append with `(stream, sequence)` uniqueness → `AuditSequenceConflict` |
 | `Postgres\PgIdempotencyStore` | Atomic claim via `ON CONFLICT DO NOTHING`; keys stored only as SHA-256 |
+| `Postgres\PgPolicyStore`, `PgAuditWriter`, `Kernel::postgres()` | Active policy per Silo (migration 0002); each audit record in its own Silo transaction so denials survive a business rollback |
 | `Postgres\PgOutbox`, `Event\OutboxRelay` | Outbox rows commit with the business change; relay claims with `SKIP LOCKED`, retries with backoff, dead-letters, and settles only with its lease token |
 
 Integration tests (`tests/Integration`, group `pgsql`) cover cross-Silo access, pooled-connection

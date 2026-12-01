@@ -94,7 +94,7 @@ final class PgIdempotencyStore implements IdempotencyStore
             'scope' => 'silo:' . $this->silo($scope),
             'principal' => $principalId,
             'operation' => $operation,
-            'key_hash' => 'sha256:' . hash('sha256', $key),
+            'key_hash' => \SiloKit\Contracts\Idempotency\IdempotencyKey::of($key)->hash(),
         ];
     }
 

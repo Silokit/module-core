@@ -6,6 +6,7 @@ namespace SiloKit\Core\Idempotency;
 
 use SiloKit\Contracts\Error\ErrorCode;
 use SiloKit\Contracts\Error\SiloKitException;
+use SiloKit\Contracts\Idempotency\IdempotencyKey;
 use SiloKit\Contracts\Idempotency\IdempotencyOutcome;
 use SiloKit\Contracts\Idempotency\IdempotencyStore;
 use SiloKit\Contracts\Idempotency\RequestFingerprint;
@@ -28,13 +29,11 @@ final class IdempotentExecutor
      * @param array<string, mixed>|\stdClass $pathParams
      * @param callable(): T $work
      * @return T|mixed the operation's result, or the stored result of the first execution
-     * @throws SiloKitException IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_CONFLICT, IDEMPOTENCY_IN_PROGRESS
+     * @throws SiloKitException IDEMPOTENCY_KEY_REQUIRED, VALIDATION_FAILED, IDEMPOTENCY_CONFLICT, IDEMPOTENCY_IN_PROGRESS
      */
     public function run(Scope $scope, string $principalId, string $operation, ?string $key, array|\stdClass $pathParams, mixed $body, callable $work): mixed
     {
-        if ($key === null || trim($key) === '' || \strlen($key) > 255) {
-            throw new SiloKitException(ErrorCode::IdempotencyKeyRequired, 'Mutations need an Idempotency-Key (1–255 characters).');
-        }
+        $key = IdempotencyKey::of($key)->value; // IDEMPOTENCY_KEY_REQUIRED or VALIDATION_FAILED
         $hash = RequestFingerprint::of($operation, $pathParams, $body);
 
         $claim = $this->store->claim($scope, $principalId, $operation, $key, $hash);

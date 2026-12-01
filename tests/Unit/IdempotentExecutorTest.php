@@ -45,38 +45,38 @@ final class IdempotentExecutorTest extends TestCase
 
     public function testDuplicateRequestsCreateNoDuplicates(): void
     {
-        $first = $this->createOrder('k1', ['product' => 'p1', 'quantity' => 1]);
-        $again = $this->createOrder('k1', ['quantity' => 1, 'product' => 'p1']); // same request, keys reordered
+        $first = $this->createOrder('order-key-0000001', ['product' => 'p1', 'quantity' => 1]);
+        $again = $this->createOrder('order-key-0000001', ['quantity' => 1, 'product' => 'p1']); // same request, keys reordered
         self::assertSame($first, $again);
         self::assertSame(1, $this->runs);
     }
 
     public function testKeyReuseWithChangedPayloadConflicts(): void
     {
-        $this->createOrder('k1', ['product' => 'p1', 'quantity' => 1]);
-        $this->expectCode(ErrorCode::IdempotencyConflict, fn () => $this->createOrder('k1', ['product' => 'p1', 'quantity' => 2]));
+        $this->createOrder('order-key-0000001', ['product' => 'p1', 'quantity' => 1]);
+        $this->expectCode(ErrorCode::IdempotencyConflict, fn () => $this->createOrder('order-key-0000001', ['product' => 'p1', 'quantity' => 2]));
         self::assertSame(1, $this->runs);
     }
 
     public function testConcurrentDuplicateIsRefusedWhileTheFirstRuns(): void
     {
-        $this->createOrder('k1', ['a' => 1], function (): string {
-            $this->expectCode(ErrorCode::IdempotencyInProgress, fn () => $this->createOrder('k1', ['a' => 1]));
+        $this->createOrder('order-key-0000001', ['a' => 1], function (): string {
+            $this->expectCode(ErrorCode::IdempotencyInProgress, fn () => $this->createOrder('order-key-0000001', ['a' => 1]));
 
             return 'first';
         });
-        self::assertSame('first', $this->createOrder('k1', ['a' => 1]));
+        self::assertSame('first', $this->createOrder('order-key-0000001', ['a' => 1]));
     }
 
     public function testInterruptedRequestIsNeverReExecuted(): void
     {
         try {
-            $this->createOrder('k1', ['a' => 1], function (): never { ++$this->runs; throw new \RuntimeException('provider timeout'); });
+            $this->createOrder('order-key-0000001', ['a' => 1], function (): never { ++$this->runs; throw new \RuntimeException('provider timeout'); });
             self::fail('Error must propagate.');
         } catch (\RuntimeException $e) {
             self::assertSame('provider timeout', $e->getMessage());
         }
-        $this->expectCode(ErrorCode::IdempotencyInProgress, fn () => $this->createOrder('k1', ['a' => 1]));
+        $this->expectCode(ErrorCode::IdempotencyInProgress, fn () => $this->createOrder('order-key-0000001', ['a' => 1]));
         self::assertSame(1, $this->runs, 'outcome unknown: needs reconciliation, never a second attempt');
     }
 
@@ -86,18 +86,21 @@ final class IdempotentExecutorTest extends TestCase
             ++$this->runs;
             throw NoEffect::because(new SiloKitException(ErrorCode::InsufficientFunds));
         };
-        $this->expectCode(ErrorCode::InsufficientFunds, fn () => $this->createOrder('k1', ['a' => 1], $fail));
-        $this->expectCode(ErrorCode::InsufficientFunds, fn () => $this->createOrder('k1', ['a' => 1]));
+        $this->expectCode(ErrorCode::InsufficientFunds, fn () => $this->createOrder('order-key-0000001', ['a' => 1], $fail));
+        $this->expectCode(ErrorCode::InsufficientFunds, fn () => $this->createOrder('order-key-0000001', ['a' => 1]));
         self::assertSame(1, $this->runs);
     }
 
     public function testKeysAreScopedAndRequired(): void
     {
-        $this->createOrder('k1', ['a' => 1]);
-        $other = $this->executor->run(Scope::silo(SiloId::of('SILO-OTHER-ZA')), 'psn_01J00000000000000000000001', 'createOrder', 'k1', [], ['a' => 1], fn () => 'other silo');
+        $this->createOrder('order-key-0000001', ['a' => 1]);
+        $other = $this->executor->run(Scope::silo(SiloId::of('SILO-OTHER-ZA')), 'psn_01J00000000000000000000001', 'createOrder', 'order-key-0000001', [], ['a' => 1], fn () => 'other silo');
         self::assertSame('other silo', $other);
-        foreach ([null, '', '   ', str_repeat('k', 256)] as $bad) {
-            $this->expectCode(ErrorCode::IdempotencyKeyRequired, fn () => $this->createOrder($bad, ['a' => 1]));
+        foreach ([null, ''] as $missing) {
+            $this->expectCode(ErrorCode::IdempotencyKeyRequired, fn () => $this->createOrder($missing, ['a' => 1]));
+        }
+        foreach (['short', str_repeat('k', 129), 'has spaces in the key', "order-key-0000001\n", 'order-key-00000/1'] as $bad) {
+            $this->expectCode(ErrorCode::ValidationFailed, fn () => $this->createOrder($bad, ['a' => 1]));
         }
     }
 }

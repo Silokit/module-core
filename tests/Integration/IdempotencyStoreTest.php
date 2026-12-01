@@ -24,26 +24,26 @@ final class IdempotencyStoreTest extends PgTestCase
         $second = new PgIdempotencyStore(self::tx(), $context);
         $hash = 'sha256:' . str_repeat('a', 64);
 
-        self::assertSame(IdempotencyOutcome::Execute, $first->claim($scope, 'psn_x', 'createOrder', 'k1', $hash)['outcome']);
+        self::assertSame(IdempotencyOutcome::Execute, $first->claim($scope, 'psn_x', 'createOrder', 'order-key-0000001', $hash)['outcome']);
         try {
-            $second->claim($scope, 'psn_x', 'createOrder', 'k1', $hash);
+            $second->claim($scope, 'psn_x', 'createOrder', 'order-key-0000001', $hash);
             self::fail('Concurrent duplicate must not execute.');
         } catch (SiloKitException $e) {
             self::assertSame(ErrorCode::IdempotencyInProgress, $e->errorCode);
         }
 
-        $first->complete($scope, 'psn_x', 'createOrder', 'k1', ['ok' => true, 'value' => ['order_id' => 'ord_1']]);
-        self::assertSame(['ok' => true, 'value' => ['order_id' => 'ord_1']], $second->claim($scope, 'psn_x', 'createOrder', 'k1', $hash)['result']);
+        $first->complete($scope, 'psn_x', 'createOrder', 'order-key-0000001', ['ok' => true, 'value' => ['order_id' => 'ord_1']]);
+        self::assertSame(['ok' => true, 'value' => ['order_id' => 'ord_1']], $second->claim($scope, 'psn_x', 'createOrder', 'order-key-0000001', $hash)['result']);
 
         try {
-            $second->claim($scope, 'psn_x', 'createOrder', 'k1', 'sha256:' . str_repeat('b', 64));
+            $second->claim($scope, 'psn_x', 'createOrder', 'order-key-0000001', 'sha256:' . str_repeat('b', 64));
             self::fail('Changed payload must conflict.');
         } catch (SiloKitException $e) {
             self::assertSame(ErrorCode::IdempotencyConflict, $e->errorCode);
         }
 
         $row = self::$admin->query("SELECT key_hash, retain_until - completed_at >= interval '90 days' AS retained FROM silokit_idempotency_records WHERE silo_id = 'SILO-IDEM'")->fetch();
-        self::assertSame('sha256:' . hash('sha256', 'k1'), $row['key_hash'], 'raw keys are never stored');
+        self::assertSame('sha256:' . hash('sha256', 'order-key-0000001'), $row['key_hash'], 'raw keys are never stored');
         self::assertTrue((bool) $row['retained']);
     }
 
@@ -55,15 +55,15 @@ final class IdempotencyStoreTest extends PgTestCase
         $runs = 0;
         $work = function () use (&$runs): array { ++$runs; return ['n' => $runs]; };
 
-        self::assertSame(['n' => 1], $executor->run($scope, 'psn_x', 'createOrder', 'k1', [], ['a' => 1], $work));
-        self::assertSame(['n' => 1], $executor->run($scope, 'psn_x', 'createOrder', 'k1', [], ['a' => 1], $work));
+        self::assertSame(['n' => 1], $executor->run($scope, 'psn_x', 'createOrder', 'order-key-0000001', [], ['a' => 1], $work));
+        self::assertSame(['n' => 1], $executor->run($scope, 'psn_x', 'createOrder', 'order-key-0000001', [], ['a' => 1], $work));
         self::assertSame(1, $runs);
 
         try {
-            $executor->run($scope, 'psn_x', 'pay', 'k2', [], ['a' => 1], function (): never { throw new \RuntimeException('timeout'); });
+            $executor->run($scope, 'psn_x', 'pay', 'order-key-0000002', [], ['a' => 1], function (): never { throw new \RuntimeException('timeout'); });
         } catch (\RuntimeException) {
         }
         $this->expectExceptionObject(new SiloKitException(ErrorCode::IdempotencyInProgress));
-        $executor->run($scope, 'psn_x', 'pay', 'k2', [], ['a' => 1], $work);
+        $executor->run($scope, 'psn_x', 'pay', 'order-key-0000002', [], ['a' => 1], $work);
     }
 }
