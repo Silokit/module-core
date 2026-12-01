@@ -144,6 +144,31 @@ final class SiloLifecycle
         return $this->applyTombstones($siloId, $this->record($siloId)->placementRef, force: true);
     }
 
+    /**
+     * Takes an active Silo out of service for a restore (contract cutover: active -> migrating).
+     * A suspended Silo stays suspended and closed. Returns whether a cutover was started.
+     */
+    public function beginRestore(SiloContext $operator, SiloId $siloId, string $reason): bool
+    {
+        $this->authorize($operator, 'RESTORE', $siloId);
+        self::requireReason($reason);
+        $status = $this->record($siloId)->status;
+        if ($status === 'suspended') {
+            return false;
+        }
+        $this->transition($operator, $siloId, 'active', 'migrating', 'migration_cutover_started', 'RESTORE', $reason, [], null, Id::generate(IdType::ControlEntry));
+
+        return true;
+    }
+
+    /** Reopens a restored Silo (migrating -> active) only with one writable primary and reconciled checks. */
+    public function finishRestore(SiloContext $operator, SiloId $siloId, bool $singleWritablePrimary, bool $reconciled): void
+    {
+        $this->authorize($operator, 'RESTORE', $siloId);
+        $this->transition($operator, $siloId, 'migrating', 'active', 'migration_finished_or_rolled_back', 'RESTORE', 'restore verified',
+            ['single_writable_primary' => $singleWritablePrimary, 'reconciled' => $reconciled], null, Id::generate(IdType::ControlEntry));
+    }
+
     private function applyTombstones(SiloId $siloId, string $placementRef, bool $force = false): int
     {
         $applied = 0;

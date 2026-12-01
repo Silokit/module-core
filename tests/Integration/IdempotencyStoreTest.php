@@ -63,7 +63,12 @@ final class IdempotencyStoreTest extends PgTestCase
             $executor->run($scope, 'psn_x', 'pay', 'order-key-0000002', [], ['a' => 1], function (): never { throw new \RuntimeException('timeout'); });
         } catch (\RuntimeException) {
         }
-        $this->expectExceptionObject(new SiloKitException(ErrorCode::IdempotencyInProgress));
-        $executor->run($scope, 'psn_x', 'pay', 'order-key-0000002', [], ['a' => 1], $work);
+        try {
+            $executor->run($scope, 'psn_x', 'pay', 'order-key-0000002', [], ['a' => 1], $work);
+            self::fail('An interrupted request was re-run.');
+        } catch (SiloKitException $e) {
+            self::assertSame(ErrorCode::IdempotencyInProgress, $e->errorCode);
+        }
+        self::assertSame(1, $runs);
     }
 }

@@ -47,6 +47,7 @@ from the Silo resolver (spec 3.3).
 | `Audit\Checkpointer`, `CheckpointVerifier` | Ed25519-signed checkpoints of a stream head (key from the vault, stored write-once in independent storage; validated against the checkpoint schema). Verification detects a removed tail, edits, a checkpoint moved back, another key or another location |
 | Hub audit | Every lifecycle change writes a Hub audit record in the same Hub transaction: about the target Silo, by the platform operator; refused or concurrent changes leave none |
 | `Event\OutboxRelay` + `OutboxStore` | Storage-independent relay: backoff (2, 4, 8 … s, max 1 h), publish once, dead-letter after max attempts, stale lease holders can't settle. One relay for Silo and Hub outboxes |
+| `Recovery\SiloRestore`, `RecoveryReport` | Silo restore (spec 12.2): closes the Silo (`active → migrating`), restores through a `Restorer` port, re-applies tombstones, moves interrupted idempotency keys to `needs_reconciliation`, returns interrupted outbox messages to `pending`, and checks the audit chain against the latest signed checkpoint. Reopens only when access checks pass and one writable primary is confirmed. Money stays off until every check, the financial ones included, passes; without a financial module those stay `pending`, never faked. Report validates against the contract and is saved to the Hub |
 | `Policy\StoredPolicy` | Uses the Silo's active policy document; no policy, or a policy store outage, means DENY |
 | `Http\RequestHeaders`, `Http\ErrorResponder` | Contract headers (IDs validated, never silently replaced; `X-Silo-Id` only a hint; `Idempotency-Key` per the contract pattern) and `application/problem+json` errors that never leak internal messages |
 | `Audit\AuditRecorder` | Contract audit records (validated against the JSON Schema), hash-chained per Silo stream, sequence conflicts retried, never-log fields redacted at any depth, outages become `AUDIT_UNAVAILABLE` |
@@ -68,6 +69,7 @@ PostgreSQL job, or a local run with `SILOKIT_TEST_PG_DSN`, passes:
 | `Postgres\PgPolicyStore`, `PgAuditWriter`, `Kernel::postgres()` | Active policy per Silo (migration 0002); each audit record in its own Silo transaction so denials survive a business rollback |
 | `Postgres\PgSiloAdministration`, `PgSiloStorage`, hub migration 0002 | Hub control journal and tombstones (append-only; a tombstone may only gain `applied_at`, once), workflows, legal holds, Hub outbox; erasure on a maintenance connection that sets the Silo context (row-level security is forced, even for it) and keeps audit records |
 | `Postgres\PgHubAuditLog`, hub migration 0003 | Hub audit stream, append-only |
+| `Postgres\PgRecoveryStorage`, `PgRecoveryReports`, hub migration 0004 | Post-restore reconciliation on a maintenance connection with the Silo context set; recovery reports in the Hub |
 | `Postgres\PgOutbox`, `PgOutboxStore` | Outbox rows commit with the business change; relay claims with `SKIP LOCKED`, retries with backoff, dead-letters, and settles only with its lease token |
 
 Integration tests (`tests/Integration`, group `pgsql`) cover cross-Silo access, pooled-connection
@@ -88,7 +90,8 @@ turns a missing database into a failure instead of a skip.
 The logic above is storage-independent and tested with in-memory doubles that live only in
 `tests/`. Still to do:
 
-- Basic backup and restore tooling (restore must call `reapplyAfterRestore()` before reopening).
+- A production `Restorer` (WAL archive + base backup, point-in-time recovery) and backup integrity
+  checks; full-platform (Hub) recovery.
 - Erasers for module-owned tables, and `person_data` / `record_set` tombstones.
 - Real `SigningKeys` (vault) and `CheckpointStore` (object-lock storage) adapters, and a schedule that
   checkpoints every stream.
