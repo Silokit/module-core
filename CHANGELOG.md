@@ -31,7 +31,9 @@
   place operations code sets the Silo context.
 - The Hub connection now opens on first use, so the app boots while the Hub is briefly down.
 - Event Dispatcher with atomic consumer receipts (spec 7.1 step 5); `outbox:relay-hub` CLI command.
-- 80 runnable tests on PHP 8.2–8.4; 14 PostgreSQL tests skip locally.
+- SiloOutboxWorker and `bin/silokit outbox:relay <SILO-ID>`: each Silo's outbox is relayed by its own
+  service principal, authorized by that Silo's Policy.
+- 86 runnable tests on PHP 8.2–8.4; 14 PostgreSQL tests skip locally.
 - Fixed an assertion in the (unrun) idempotency integration test that compared messages instead
   of error codes and would have failed for the wrong reason.
 - **Written, not yet run against PostgreSQL:** silo migration 0003 and hub migration 0005

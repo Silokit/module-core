@@ -29,6 +29,7 @@ final class Cli
           migrate:hub                    Apply Hub migrations (additive only)
           migrate:silo <placement>       Apply Silo migrations at a placement
           audit:checkpoint <SILO-ID|hub> Sign and store a checkpoint of an audit stream
+          outbox:relay <SILO-ID> [batch] Deliver one batch of a Silo's events, as its worker principal
           outbox:relay-hub [batch]       Deliver one batch of Hub events to module consumers
           help                           Show this help
 
@@ -68,6 +69,7 @@ final class Cli
                 'migrate:silo' => $this->listResult('Silo migrations applied', ($this->operations)()->migrateSilo($this->arg($args, 'placement'))),
                 'audit:checkpoint' => $this->checkpoint($this->arg($args, 'SILO-ID|hub')),
                 'outbox:relay-hub' => $this->relayHub($args[0] ?? '100'),
+                'outbox:relay' => $this->relaySilo($this->arg($args, 'SILO-ID'), $args[1] ?? '100'),
                 default => $this->usage("Unknown command '{$command}'."),
             };
         } catch (UsageError $e) {
@@ -116,11 +118,27 @@ final class Cli
             : $this->say("Checkpoint at sequence {$cp['sequence']} ({$cp['head_hash']}) stored at {$cp['immutable_copy_ref']}\n");
     }
 
-    private function relayHub(string $batch): int
+    private function relaySilo(string $silo, string $batch): int
+    {
+        $size = self::batch($batch);
+        $ops = ($this->operations)();
+        $c = $ops->siloOutboxWorker()->run(SiloId::of($silo), $ops->consumers(), $size);
+
+        return $this->say("{$silo} outbox: {$c['published']} published, {$c['retried']} retried, {$c['dead_lettered']} dead-lettered\n");
+    }
+
+    private static function batch(string $batch): int
     {
         if (preg_match('/^[1-9][0-9]{0,3}$/D', $batch) !== 1) {
             throw new UsageError('batch must be 1–9999.');
         }
+
+        return (int) $batch;
+    }
+
+    private function relayHub(string $batch): int
+    {
+        self::batch($batch);
         $ops = ($this->operations)();
         $c = $ops->hubRelay($ops->hubDispatcher())->runOnce((int) $batch);
 

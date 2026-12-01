@@ -20,6 +20,8 @@ use SiloKit\Contracts\Event\Consumer;
 use SiloKit\Contracts\Event\EventTransaction;
 use SiloKit\Core\Event\Dispatcher;
 use SiloKit\Core\Event\OutboxRelay;
+use SiloKit\Core\Event\SiloOutboxWorker;
+use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Core\Event\Publisher;
 use SiloKit\Core\Lifecycle\FinancialPosition;
 use SiloKit\Core\Lifecycle\SiloLifecycle;
@@ -134,21 +136,37 @@ final class Operations
     public function hubDispatcher(?iterable $consumers = null): Dispatcher
     {
         $hub = $this->connections->get($this->config['hub_connection']);
-        if ($consumers === null) {
-            $consumers = [];
-            foreach ($this->kernel->modules()->installed() as $name) {
-                try {
-                    $extension = $this->kernel->modules()->extension($name);
-                } catch (\SiloKit\Contracts\Module\ModuleNotInstalled) {
-                    continue; // installed without an extension object
-                }
-                if ($extension instanceof Consumer) {
-                    $consumers[] = $extension;
-                }
+        $consumers ??= $this->consumers();
+
+        return new Dispatcher($consumers, static fn (array $envelope): EventTransaction => PgEventTransaction::hub($hub));
+    }
+
+    /** Relays Silo outboxes, each as that Silo's configured worker principal (config outbox_workers). */
+    public function siloOutboxWorker(): SiloOutboxWorker
+    {
+        $tx = $this->kernel->transactions();
+
+        return new SiloOutboxWorker($this->kernel->resolver(), $this->kernel->authorizer(), $this->config['outbox_workers'] ?? [],
+            static fn (SiloContext $c): \SiloKit\Core\Event\OutboxStore => PgOutboxStore::silo($tx, $c),
+            static fn (SiloContext $c): EventTransaction => PgEventTransaction::silo($tx, $c));
+    }
+
+    /** @return list<Consumer> installed module extensions that consume events */
+    public function consumers(): array
+    {
+        $consumers = [];
+        foreach ($this->kernel->modules()->installed() as $name) {
+            try {
+                $extension = $this->kernel->modules()->extension($name);
+            } catch (\SiloKit\Contracts\Module\ModuleNotInstalled) {
+                continue; // installed without an extension object
+            }
+            if ($extension instanceof Consumer) {
+                $consumers[] = $extension;
             }
         }
 
-        return new Dispatcher($consumers, static fn (array $envelope): EventTransaction => PgEventTransaction::hub($hub));
+        return $consumers;
     }
 
     public function signingKeys(): SigningKeys

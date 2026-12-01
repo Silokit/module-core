@@ -47,6 +47,7 @@ from the Silo resolver (spec 3.3).
 | `Audit\Checkpointer`, `CheckpointVerifier` | Ed25519-signed checkpoints of a stream head (key from the vault, stored write-once in independent storage; validated against the checkpoint schema). Verification detects a removed tail, edits, a checkpoint moved back, another key or another location |
 | Hub audit | Every lifecycle change writes a Hub audit record in the same Hub transaction: about the target Silo, by the platform operator; refused or concurrent changes leave none |
 | `Event\Dispatcher` | In-process delivery to module `Consumer`s; each consumer's receipt commits with its effect (`EventTransaction`), so duplicates skip and a failed consumer is retried without repeating the others |
+| `Event\SiloOutboxWorker` | Relays one Silo's outbox as that Silo's own worker principal (`outbox_workers`, no wildcard scope): it must resolve into the Silo and be allowed `PUBLISH` on `outbox`; events scoped to another Silo are refused |
 | `Event\OutboxRelay` + `OutboxStore` | Storage-independent relay: backoff (2, 4, 8 … s, max 1 h), publish once, dead-letter after max attempts, stale lease holders can't settle. One relay for Silo and Hub outboxes |
 | `Recovery\SiloRestore`, `RecoveryReport` | Silo restore (spec 12.2): closes the Silo (`active → migrating`), restores through a `Restorer` port, re-applies tombstones, moves interrupted idempotency keys to `needs_reconciliation`, returns interrupted outbox messages to `pending`, and checks the audit chain against the latest signed checkpoint. Reopens only when access checks pass and one writable primary is confirmed. Money stays off until every check, the financial ones included, passes; without a financial module those stay `pending`, never faked. Report validates against the contract and is saved to the Hub |
 | `Audit\FileSigningKeys`, `FileCheckpointStore` | Local adapters for self-hosted installs: Ed25519 keys by `vault://` reference (secret keys must be 0600; no path escapes), and write-once checkpoint files (exclusive create, then read-only) |
@@ -100,8 +101,7 @@ The logic above is storage-independent and tested with in-memory doubles that li
 - Erasers for module-owned tables, and `person_data` / `record_set` tombstones.
 - Vault and object-lock adapters for production (file adapters exist for self-hosted installs), and a
   schedule that checkpoints every stream.
-- A broker `Publisher` for out-of-process consumers (in-process delivery exists), and a CLI command
-  for Silo outbox relays (needs a service-principal context per Silo).
+- A broker `Publisher` for out-of-process consumers (in-process delivery exists).
 - Hub-scoped idempotency keys (the Silo store refuses them).
 - Recording idempotency completion atomically with the business effect.
 - Service provider and configuration, the Live Agent (`src/Core/Agent/`) and `bin/silokit`.

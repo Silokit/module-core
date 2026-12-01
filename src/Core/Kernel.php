@@ -109,6 +109,11 @@ final class Kernel
         return $this->authorizer->authorize(new PolicyRequest($context, $action, $resourceType, $resourceId, $attributes), $sensitive);
     }
 
+    public function resolver(): SiloResolver
+    {
+        return $this->resolver;
+    }
+
     public function authorizer(): Authorizer
     {
         return $this->authorizer;
