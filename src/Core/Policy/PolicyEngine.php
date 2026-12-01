@@ -29,7 +29,7 @@ final class PolicyEngine implements PolicyDecisionPoint
 
         // A policy never applies across Silos.
         if (!$this->document->siloId->equals($request->context->siloId)) {
-            return new PolicyDecision($id, Effect::Deny, [], 'policy_silo_mismatch');
+            return new PolicyDecision($id, Effect::Deny, [], 'policy_silo_mismatch', null);
         }
 
         $allow = [];
@@ -45,9 +45,9 @@ final class PolicyEngine implements PolicyDecisionPoint
         }
 
         return match (true) {
-            $deny !== [] => new PolicyDecision($id, Effect::Deny, $deny, 'deny_rule_matched'),
-            $allow !== [] => new PolicyDecision($id, Effect::Allow, $allow, 'allow_rule_matched'),
-            default => new PolicyDecision($id, Effect::Deny, [], 'no_matching_allow'),
+            $deny !== [] => new PolicyDecision($id, Effect::Deny, $deny, 'deny_rule_matched', $this->document->version),
+            $allow !== [] => new PolicyDecision($id, Effect::Allow, $allow, 'allow_rule_matched', $this->document->version),
+            default => new PolicyDecision($id, Effect::Deny, [], 'no_matching_allow', $this->document->version),
         };
     }
 

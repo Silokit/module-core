@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SiloKit\Core\Policy;
 
+use SiloKit\Contracts\Audit\AuditResult;
 use SiloKit\Contracts\Audit\AuditWriter;
 use SiloKit\Contracts\Error\ErrorCode;
 use SiloKit\Contracts\Error\SiloKitException;
@@ -30,14 +31,14 @@ final class Authorizer
         $decision = $this->policy->decide($request);
 
         if (!$decision->allowed()) {
-            $this->tryRecord($request, $decision, 'denied');
+            $this->tryRecord($request, $decision, AuditResult::Denied);
 
             throw new SiloKitException(ErrorCode::PolicyDenied, 'Denied by Policy.');
         }
 
         if ($sensitive) {
             try {
-                $this->record($request, $decision, 'allowed');
+                $this->record($request, $decision, AuditResult::Success);
             } catch (\Throwable $e) {
                 throw new SiloKitException(ErrorCode::AuditUnavailable, 'Sensitive action refused: audit unavailable.', $e);
             }
@@ -47,7 +48,7 @@ final class Authorizer
     }
 
     /** A denial stands even if its audit record fails; the failure must not turn into an allow. */
-    private function tryRecord(PolicyRequest $request, PolicyDecision $decision, string $result): void
+    private function tryRecord(PolicyRequest $request, PolicyDecision $decision, AuditResult $result): void
     {
         try {
             $this->record($request, $decision, $result);
@@ -56,7 +57,7 @@ final class Authorizer
         }
     }
 
-    private function record(PolicyRequest $request, PolicyDecision $decision, string $result): void
+    private function record(PolicyRequest $request, PolicyDecision $decision, AuditResult $result): void
     {
         $this->audit->record(
             $request->context,
@@ -65,7 +66,8 @@ final class Authorizer
             $request->resourceId,
             $result,
             $decision->reason,
-            decisionId: $decision->decisionId->value,
+            decision: $decision->effect,
+            policyVersion: $decision->policyVersion,
         );
     }
 }

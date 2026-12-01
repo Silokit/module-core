@@ -3,9 +3,18 @@
     "description": "SiloKit Core: the SiloKit facade, Module Registry, Policy engine and Core orchestration. Applications require only this package.",
     "type": "library",
     "license": "proprietary",
-    "keywords": ["silokit", "multi-tenant", "policy", "audit", "module-registry"],
+    "keywords": [
+        "silokit",
+        "multi-tenant",
+        "policy",
+        "audit",
+        "module-registry"
+    ],
     "repositories": [
-        {"type": "vcs", "url": "https://github.com/Silokit/module-core-contracts"}
+        {
+            "type": "vcs",
+            "url": "https://github.com/Silokit/module-core-contracts"
+        }
     ],
     "minimum-stability": "dev",
     "prefer-stable": true,
@@ -15,6 +24,7 @@
         "silokit/module-core-contracts": "^0.1@dev"
     },
     "require-dev": {
+        "opis/json-schema": "^2.3",
         "phpunit/phpunit": "^11.5",
         "symfony/yaml": "^7.1"
     },

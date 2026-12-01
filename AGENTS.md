@@ -6,5 +6,6 @@
   code belong in `module-ecommerce`; Sniffer Dog belongs in `module-security`.
 - Never weaken a fail-closed path: denials stay denials, and sensitive actions without audit are
   refused. The tests check both; run `composer test`.
-- Don't claim the Silo resolver, stores or outbox work until their PostgreSQL integration tests exist
-  and pass.
+- In-memory doubles belong in `tests/Doubles` only. Never ship one as a production store.
+- Don't claim storage, connection-pool isolation or the outbox work until their PostgreSQL
+  integration tests exist and pass.

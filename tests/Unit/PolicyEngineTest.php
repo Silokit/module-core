@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace SiloKit\Core\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
+use SiloKit\Contracts\Audit\AuditResult;
 use SiloKit\Contracts\Audit\AuditWriter;
+use SiloKit\Contracts\Policy\Effect;
 use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Contracts\Error\ContractViolation;
 use SiloKit\Contracts\Error\ErrorCode;
@@ -94,13 +96,13 @@ final class PolicyEngineTest extends TestCase
             public array $results = [];
             public bool $down = false;
 
-            public function record(SiloContext $context, string $action, string $resourceType, ?string $resourceId, string $result,
-                ?string $reason = null, ?array $before = null, ?array $after = null, ?string $decisionId = null): string
+            public function record(SiloContext $context, string $action, string $resourceType, ?string $resourceId, AuditResult $result,
+                ?string $reason = null, ?array $before = null, ?array $after = null, ?Effect $decision = null, ?string $policyVersion = null): string
             {
                 if ($this->down) {
                     throw new SiloKitException(ErrorCode::AuditUnavailable);
                 }
-                $this->results[] = "{$action}:{$result}:{$reason}";
+                $this->results[] = "{$action}:{$result->value}:{$reason}:{$decision?->value}:{$policyVersion}";
 
                 return (string) Id::generate(IdType::Audit);
             }
@@ -116,7 +118,7 @@ final class PolicyEngineTest extends TestCase
         } catch (SiloKitException $e) {
             self::assertSame(ErrorCode::PolicyDenied, $e->errorCode);
         }
-        self::assertSame(['SHIP:allowed:allow_rule_matched', 'REFUND:denied:no_matching_allow'], $audit->results);
+        self::assertSame(['SHIP:success:allow_rule_matched:ALLOW:1.0.0', 'REFUND:denied:no_matching_allow:DENY:1.0.0'], $audit->results);
 
         $audit->down = true;
         try {

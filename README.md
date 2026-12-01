@@ -28,13 +28,25 @@ from the Silo resolver (spec 3.3).
 | `Policy\Authorizer` | Every denial is audited. Allowed sensitive actions are audited, and refused (`AUDIT_UNAVAILABLE`) if the audit can't be written. An audit outage never turns a denial into an allow |
 | `Module\Registry` | Nothing boots unless the whole module set is compatible: Core and contracts constraints, dependency presence and versions, no cycles, mandatory modules present, financial enforcement present when money is enabled |
 | `SiloKit` facade | One import; `extension()` plus read-only aliases |
+| `Silo\Resolver` | Spec 3.3: membership first, then Silo status, so non-members learn nothing (missing, suspended and foreign Silos look the same). Roles come from the Hub. A Hub answer about another subject is rejected. Service principals act in exactly one Silo. Hub outages fail closed |
+| `Silo\CachedMembershipDirectory` | F7: membership reused for at most 60 s, never for live (money/admin) checks; only "member" answers are cached |
+| `Idempotency\IdempotentExecutor` | Claim, run, complete. Duplicates get the stored result; changed payloads conflict; an interrupted run needs reconciliation and is never re-run; a proven no-effect failure replays as the same error |
+| `Audit\AuditRecorder` | Contract audit records (validated against the JSON Schema), hash-chained per Silo stream, sequence conflicts retried, never-log fields redacted at any depth, outages become `AUDIT_UNAVAILABLE` |
 
 ## Not built yet
 
-These need PostgreSQL integration tests (spec 14.4), so they're next once a database is available:
-the Silo resolver (Hub membership, connection-pool isolation), the Audit store (hash chain,
-checkpoints), the idempotency store (atomic claims), the transactional outbox, migrations, the
-service provider and configuration, the Live Agent (`src/Core/Agent/`) and `bin/silokit`.
+The logic above is storage-independent and tested with in-memory doubles that live only in
+`tests/`. These need PostgreSQL and its integration tests (spec 14.4), which this machine can't run
+yet:
+
+- PostgreSQL adapters for `MembershipDirectory`, `SiloRegistry`, `ServicePrincipalDirectory`,
+  `AuditLog` (unique `(stream, sequence)`, signed checkpoints) and `IdempotencyStore` (atomic claim).
+- Connection-pool isolation: per-transaction Silo context with reset on return.
+- The transactional outbox, migrations, service provider and configuration.
+- The Live Agent (`src/Core/Agent/`) and `bin/silokit`.
+
+**Storage adapters must read audit records back as JSON objects** (`json_decode($json, false)`);
+decoding `{}` to an array changes the hash.
 
 ## Develop
 
