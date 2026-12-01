@@ -19,7 +19,7 @@ use SiloKit\Core\Lifecycle\Tombstone;
 final class PgSiloStorage implements SiloStorage
 {
     /** Core tables erased for a Silo. Audit is deliberately absent: it is retained, never erased here. */
-    public const ERASABLE = ['silokit_idempotency_records', 'silokit_outbox_messages', 'silokit_policy_documents'];
+    public const ERASABLE = ['silokit_idempotency_records', 'silokit_outbox_messages', 'silokit_policy_documents', 'silokit_consumer_receipts'];
 
     public function __construct(private readonly MaintenanceTransaction $maintenance, private readonly string $siloMigrations)
     {

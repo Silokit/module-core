@@ -16,11 +16,15 @@ use SiloKit\Core\Audit\SigningKeys;
 use SiloKit\Core\Database\MaintenanceTransaction;
 use SiloKit\Core\Database\Migrator;
 use SiloKit\Core\Database\PgConnections;
+use SiloKit\Contracts\Event\Consumer;
+use SiloKit\Contracts\Event\EventTransaction;
+use SiloKit\Core\Event\Dispatcher;
 use SiloKit\Core\Event\OutboxRelay;
 use SiloKit\Core\Event\Publisher;
 use SiloKit\Core\Lifecycle\FinancialPosition;
 use SiloKit\Core\Lifecycle\SiloLifecycle;
 use SiloKit\Core\Postgres\PgAuditLog;
+use SiloKit\Core\Postgres\PgEventTransaction;
 use SiloKit\Core\Postgres\PgHub;
 use SiloKit\Core\Postgres\PgHubAuditLog;
 use SiloKit\Core\Postgres\PgOutboxStore;
@@ -120,6 +124,31 @@ final class Operations
     public function hubRelay(Publisher $publisher): OutboxRelay
     {
         return new OutboxRelay(PgOutboxStore::hub($this->connections->get($this->config['hub_connection'])), $publisher);
+    }
+
+    /**
+     * In-process delivery of Hub events to every installed module extension that is a Consumer.
+     *
+     * @param iterable<Consumer>|null $consumers defaults to the registry's consumer extensions
+     */
+    public function hubDispatcher(?iterable $consumers = null): Dispatcher
+    {
+        $hub = $this->connections->get($this->config['hub_connection']);
+        if ($consumers === null) {
+            $consumers = [];
+            foreach ($this->kernel->modules()->installed() as $name) {
+                try {
+                    $extension = $this->kernel->modules()->extension($name);
+                } catch (\SiloKit\Contracts\Module\ModuleNotInstalled) {
+                    continue; // installed without an extension object
+                }
+                if ($extension instanceof Consumer) {
+                    $consumers[] = $extension;
+                }
+            }
+        }
+
+        return new Dispatcher($consumers, static fn (array $envelope): EventTransaction => PgEventTransaction::hub($hub));
     }
 
     public function signingKeys(): SigningKeys

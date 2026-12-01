@@ -56,6 +56,7 @@ final class CliTest extends TestCase
         self::assertSame(0, $this->cli()->run([]));
         self::assertSame(2, $this->cli()->run(['frobnicate']));
         self::assertSame(2, $this->cli()->run(['migrate:silo']));
+        self::assertSame(2, $this->cli()->run(['outbox:relay-hub', '0']));
         self::assertSame(2, $this->cli()->run(['migrate:hub']), 'no SILOKIT_OPERATIONS_CONFIG');
         self::assertStringContainsString('SILOKIT_OPERATIONS_CONFIG', $this->captured());
     }
