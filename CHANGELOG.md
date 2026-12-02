@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Gate 2 acceptance test** (`Gate2AcceptancePgTest`) with `module-security` and `module-ecommerce` as
+  dev dependencies: a complete simulated sale, and partial settlement with recovery, all on PostgreSQL.
+- **Fix: authorization inside a unit of work denied everything.** Core's Authorizer read Policy through
+  its own transaction on the connection the work already held, so the read failed and Policy denied.
+  `PgSiloWork` is now also an `Authorization`: inside a unit of work it reads Policy and audits allowed
+  sensitive decisions in the work's transaction, and audits denials right after it ends.
+  `Kernel::work()` wires it. Found by the Gate 2 acceptance test; module tests used a Policy double.
 - Money after a restore: `SiloRestore::resumeMoney()` (new report continuing the latest, financial
   checks re-run), `RecoveryReport::continueFrom()`, `RecoveryReports::latest()`, and
   `ReportRecoveryPause` (contracts `RecoveryPause`, fails closed). Before this, money that stayed off

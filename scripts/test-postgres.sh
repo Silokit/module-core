@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the full suite, PostgreSQL integration tests included, in throwaway Docker containers.
 # Code is streamed in with tar rather than bind-mounted: Docker Desktop on Linux only shares the home
-# directory by default. Needs the sibling ../module-core-contracts checkout and .contracts (README).
+# directory by default. Needs the sibling ../module-core-contracts checkout and .contracts (README), and
+# ../module-security and ../module-ecommerce for the Gate 2 acceptance test.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -24,7 +25,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends libpq-dev git \
 DOCKERFILE
 fi
 
-tar -c --exclude='.phpunit.cache' module-core module-core-contracts | docker run -i --rm --network "$network" \
+# The modules Core tests in combination (Gate 2 acceptance), without their own dependencies.
+siblings=""
+for m in module-security module-ecommerce; do [ -d "$m" ] && siblings="$siblings $m"; done
+tar -c --exclude='.phpunit.cache' --exclude='module-security/vendor' --exclude='module-ecommerce/vendor' \
+  --exclude='module-security/.contracts' --exclude='module-ecommerce/.contracts' module-core module-core-contracts $siblings | docker run -i --rm --network "$network" \
   -e SILOKIT_TEST_PG_DSN="pgsql:host=${db};port=5432;dbname=postgres" \
   -e SILOKIT_TEST_PG_USER=silokit_ci -e SILOKIT_TEST_PG_PASSWORD=silokit_ci -e SILOKIT_REQUIRE_PG=1 \
   -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \

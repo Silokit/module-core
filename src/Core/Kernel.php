@@ -18,6 +18,7 @@ use SiloKit\Core\Module\Registry;
 use SiloKit\Core\Policy\Authorizer;
 use SiloKit\Core\Policy\PolicyStore;
 use SiloKit\Core\Policy\StoredPolicy;
+use SiloKit\Core\Postgres\PgSiloWork;
 use SiloKit\Core\Postgres\PgAuditWriter;
 use SiloKit\Core\Postgres\PgHub;
 use SiloKit\Core\Postgres\PgPolicyStore;
@@ -42,10 +43,11 @@ final class Kernel
     public function __construct(
         private readonly SiloResolver $resolver,
         PolicyStore $policies,
-        AuditWriter $audit,
+        private readonly AuditWriter $audit,
         private readonly Registry $modules,
         private readonly ?SiloTransaction $transactions = null,
-        ?SecuritySignals $signals = null,
+        private readonly ?SecuritySignals $signals = null,
+        private readonly ?Clock $clock = null,
     ) {
         $this->authorizer = new Authorizer(new StoredPolicy($policies), $audit, $signals);
     }
@@ -93,6 +95,7 @@ final class Kernel
             $modules,
             $tx,
             $signals,
+            $clock,
         );
     }
 
@@ -125,6 +128,17 @@ final class Kernel
     public function modules(): Registry
     {
         return $this->modules;
+    }
+
+    /**
+     * Atomic module work (contracts SiloWork). Its authorization() is transaction-aware: modules pass it
+     * as their Authorization, so Policy and allowed sensitive decisions use the work's own transaction,
+     * and denials are audited right after it ends, even when it rolls back.
+     */
+    public function work(): PgSiloWork
+    {
+        return new PgSiloWork($this->transactions(), $this->clock ?? throw new \LogicException('This kernel has no clock configured.'), 3,
+            $this->authorizer, $this->audit, $this->signals);
     }
 
     public function transactions(): SiloTransaction

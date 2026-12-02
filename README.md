@@ -59,6 +59,29 @@ from the Silo resolver (spec 3.3).
 | `Http\RequestHeaders`, `Http\ErrorResponder` | Contract headers (IDs validated, never silently replaced; `X-Silo-Id` only a hint; `Idempotency-Key` per the contract pattern) and `application/problem+json` errors that never leak internal messages |
 | `Audit\AuditRecorder` | Contract audit records (validated against the JSON Schema), hash-chained per Silo stream, sequence conflicts retried, never-log fields redacted at any depth, outages become `AUDIT_UNAVAILABLE` |
 
+## Gate 2 acceptance (verified on PostgreSQL 16)
+
+`tests/Integration/Gate2AcceptancePgTest` runs the combination Core pins (D27): `module-core`,
+`module-security` and `module-ecommerce`, wired for real. Contexts come from Hub resolution, Policy
+from stored documents, Sniffer Dog's rules and freezes live in the Hub, and the restore is Core's own.
+
+1. **A complete simulated sale:** catalogue, order, checkout, a signed webhook (a duplicate is
+   ignored, a forged one quarantined and counted by Sniffer Dog), the provider's API confirms, the
+   order is paid. A buyer's refund attempt is denied by Policy **and audited** (PT08). A platform
+   freeze on the order blocks its release, with nothing half-done; lifting it lets the sale complete
+   and pays the seller's wallet. The seller withdraws.
+2. **Partial settlement and recovery:** a dispute resolved 60/40 leaves a refund with an unknown
+   outcome. After a restore the shop reopens but **money stays off** (withdrawals answer
+   `RECOVERY_MODE`); once the outcome is known and reconciliation passes, `resumeMoney()` re-enables
+   it (PT18, PT22).
+
+Both end with the financial invariants: the whole Ledger balances per currency, every escrow keeps
+funded = held + released + refunded, all four reconciliation runs pass, the Silo audit chain verifies,
+and no payment is in live mode. Concurrency (PT15, PT17) is proven with separate processes in
+`module-ecommerce`. The test found two bugs, both fixed: authorization inside a unit of work denied
+everything (the Policy read needed a second transaction on the same connection), and a withdrawal
+could see an older failed reconciliation run when two completed at the same instant.
+
 ## PostgreSQL storage (verified on PostgreSQL 16)
 
 Every adapter and migration below runs in the integration suite against a real PostgreSQL 16
@@ -79,7 +102,7 @@ transaction-local) Silo setting, the suite fails.
 | `Postgres\PgHubAuditLog`, hub migration 0003 | Hub audit stream, append-only |
 | `Postgres\PgEventTransaction`, silo 0003, hub 0005 | Consumer receipts (unique on consumer + event_id) committed with the consumer's effect |
 | `Postgres\PgRecoveryStorage`, `PgRecoveryReports`, hub migration 0004 | Post-restore reconciliation on a maintenance connection with the Silo context set; recovery reports in the Hub |
-| `Postgres\PgSiloWork` (contracts `SiloWork`) | Modules' atomic work (spec 6.3): their rows, Audit records and Outbox events in one Silo transaction, all or nothing. Audit appends are serialized per Silo for the transaction (advisory lock), so concurrent financial work can't collide on the hash chain. Serialization failures and deadlocks retry the whole unit, at most 3 times |
+| `Postgres\PgSiloWork` (contracts `SiloWork`), `Kernel::work()` | Modules' atomic work (spec 6.3): their rows, Audit records and Outbox events in one Silo transaction, all or nothing; per-Silo audit serialization; bounded retries on serialization failures and deadlocks. It is also the modules' **Authorization**: inside a unit of work, Policy is read and allowed sensitive decisions are audited through the work's own transaction, and denials are audited right after it ends, so they're kept even when the work rolls back |
 | Module tables, silo migration 0004 | `silokit_protect_table()` gives a module table Core's forced row-level security; modules never touch row-level security themselves. `Migrator` runs module migrations in their own namespace (`module:<name>`) and rolls back any migration that leaves a table with a `silo_id` column unprotected (`Operations::migrateSiloModule()`) |
 | `Postgres\PgInstallationStore`, hub migration 0006 | Module installation records; the database enforces the contract lifecycle (new rows `requested`, contract transitions only, identity and artifact digest fixed, no delete or truncate). `ModuleInstalled` commits with the record via the Hub outbox |
 | `Postgres\PgOutbox`, `PgOutboxStore` | Outbox rows commit with the business change; relay claims with `SKIP LOCKED`, retries with backoff, dead-letters, and settles only with its lease token |
@@ -116,6 +139,9 @@ The logic above is storage-independent and tested with in-memory doubles that li
 - Hub-scoped idempotency keys (the Silo store refuses them).
 - Recording idempotency completion atomically with the business effect.
 - The Live Agent (`src/Core/Agent/`).
+- Sniffer Dog freezes triggered inside a unit of work fail closed (the action is blocked) but aren't
+  recorded: their audit goes through the standalone writer, which the open transaction refuses. They
+  should be deferred until the work ends, like denials.
 - Production `ArtifactSource` (registry download) and `ReleaseKeys` (key registry with rotation),
   and enable/disable of installed modules (the database already enforces those transitions).
 
