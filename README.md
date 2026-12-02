@@ -77,7 +77,14 @@ from stored documents, Sniffer Dog's rules and freezes live in the Hub, and the 
 
 Both end with the financial invariants: the whole Ledger balances per currency, every escrow keeps
 funded = held + released + refunded, all four reconciliation runs pass, the Silo audit chain verifies,
-and no payment is in live mode. Concurrency (PT15, PT17) is proven with separate processes in
+and no payment is in live mode. A third scenario places orders too fast: the 11th is refused and Sniffer Dog's
+freeze on the account is recorded **and audited**.
+
+**Wiring Sniffer Dog:** give it its own connections (its own `SiloTransaction`). A freeze it decides on
+during an application's unit of work is then authorized and audited in its own session. Callers report
+signals before writing any audit record in their transaction, and the standalone audit writer waits
+at most `PgAuditWriter::LOCK_TIMEOUT` for the Silo's stream, so a mistake fails as `AUDIT_UNAVAILABLE`
+instead of hanging. Concurrency (PT15, PT17) is proven with separate processes in
 `module-ecommerce`. The test found two bugs, both fixed: authorization inside a unit of work denied
 everything (the Policy read needed a second transaction on the same connection), and a withdrawal
 could see an older failed reconciliation run when two completed at the same instant.
@@ -139,9 +146,7 @@ The logic above is storage-independent and tested with in-memory doubles that li
 - Hub-scoped idempotency keys (the Silo store refuses them).
 - Recording idempotency completion atomically with the business effect.
 - The Live Agent (`src/Core/Agent/`).
-- Sniffer Dog freezes triggered inside a unit of work fail closed (the action is blocked) but aren't
-  recorded: their audit goes through the standalone writer, which the open transaction refuses. They
-  should be deferred until the work ends, like denials.
+
 - Production `ArtifactSource` (registry download) and `ReleaseKeys` (key registry with rotation),
   and enable/disable of installed modules (the database already enforces those transitions).
 

@@ -2,6 +2,9 @@
 
 ## Unreleased (0.1.0-dev)
 
+- `PgAuditWriter` takes the Silo stream's lock and waits at most 5 s (`lock_timeout`): a writer
+  waiting on a transaction its own request holds now fails as `AUDIT_UNAVAILABLE` instead of hanging.
+  Gate 2 acceptance adds Sniffer Dog freezing an account that orders too fast, with the freeze audited.
 - **Gate 2 acceptance test** (`Gate2AcceptancePgTest`) with `module-security` and `module-ecommerce` as
   dev dependencies: a complete simulated sale, and partial settlement with recovery, all on PostgreSQL.
 - **Fix: authorization inside a unit of work denied everything.** Core's Authorizer read Policy through

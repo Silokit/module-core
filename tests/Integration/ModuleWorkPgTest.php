@@ -144,4 +144,25 @@ final class ModuleWorkPgTest extends PgTestCase
             }
         }
     }
+
+    /** A standalone audit write that would wait on a transaction its own request holds fails in bounded time instead of hanging. */
+    public function testAnAuditWriterBlockedByItsOwnRequestTimesOutInsteadOfHanging(): void
+    {
+        $context = self::context('SILO-HANG');
+        $separate = new \SiloKit\Core\Postgres\PgAuditWriter(self::tx(self::appConnections()), new FixedClock()); // its own session
+        $started = microtime(true);
+        $code = self::work()->run($context, function (WorkTransaction $tx) use ($context, $separate): ?string {
+            $tx->audit()->record($context, 'CREATE', 'widget', 'w', AuditResult::Success); // this transaction now holds the stream
+            try {
+                $separate->record($context, 'FREEZE', 'freeze', 'f', AuditResult::Success);
+            } catch (\SiloKit\Contracts\Error\SiloKitException $e) {
+                return $e->errorCode->value;
+            }
+
+            return null;
+        });
+        $waited = microtime(true) - $started;
+        self::assertSame('AUDIT_UNAVAILABLE', $code, 'an audit outage, never an unaudited success');
+        self::assertLessThan(30, $waited, 'bounded by the lock timeout');
+    }
 }

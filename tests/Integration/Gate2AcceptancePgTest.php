@@ -28,7 +28,12 @@ use SiloKit\Core\Database\Migrator;
 use SiloKit\Core\Kernel;
 use SiloKit\Core\Module\Registry;
 use SiloKit\Core\Operations;
+use SiloKit\Core\Database\PgConnections;
+use SiloKit\Core\Database\SiloTransaction;
+use SiloKit\Core\Policy\Authorizer;
+use SiloKit\Core\Policy\StoredPolicy;
 use SiloKit\Core\Postgres\PgAuditWriter;
+use SiloKit\Core\Postgres\PgPolicyStore;
 use SiloKit\Core\Postgres\PgRecoveryReports;
 use SiloKit\Core\Postgres\PgSiloWork;
 use SiloKit\Core\Recovery\ReportRecoveryPause;
@@ -186,7 +191,12 @@ final class Gate2AcceptancePgTest extends PgTestCase implements WebhookSecrets
         $hub = self::appConnections()->get('hub');
         $store = new PgFreezeStore($hub);
         $freezeCheck = new StoredFreezeCheck($store);
-        $this->freezes = new FreezeService($store, $this->kernel->authorizer(), new PgAuditWriter($this->kernel->transactions(), self::$clock), self::$clock, Mode::GuardDog, SiloId::of(self::PLATFORM));
+        // Sniffer Dog on its own connections (its own sessions): a freeze it decides on while an
+        // application's unit of work is open is authorized and audited without touching that transaction.
+        $snifferTx = new SiloTransaction(new PgConnections($connections));
+        $snifferAudit = new PgAuditWriter($snifferTx, self::$clock);
+        $this->freezes = new FreezeService($store, new Authorizer(new StoredPolicy(new PgPolicyStore($snifferTx)), $snifferAudit), $snifferAudit,
+            self::$clock, Mode::GuardDog, SiloId::of(self::PLATFORM));
         $snifferIn = fn (SiloId $silo): SiloContext => new SiloContext($silo, Principal::service($sniffer), Id::generate(IdType::Request), Id::generate(IdType::Correlation),
             new SecurityContext(null, null, AuthenticationAssurance::ServiceCredential, RiskLevel::Low), [], 'silo_main', new \DateTimeImmutable());
         $signals->target = new SnifferDogSignals(new SnifferDog(RuleSet::defaults(), new PgWindowCounter($hub), $this->freezes, $freezeCheck, $snifferIn, self::$clock, Mode::GuardDog));
@@ -330,6 +340,22 @@ final class Gate2AcceptancePgTest extends PgTestCase implements WebhookSecrets
         self::assertSame('4000', $this->available());
 
         $this->assertFinancialInvariants();
+    }
+
+    public function testSnifferDogFreezesAnAccountPlacingOrdersTooFastAndTheFreezeIsAudited(): void
+    {
+        $product = $this->as('seller', fn ($tx, $who) => $this->orders->createProduct($tx, $who, 'Vetkoek box', Money::of(100, 'ZAR')))['product_id'];
+        $place = fn () => $this->as('buyer', fn ($tx, $who) => $this->orders->create($tx, $who, ['seller_persona_id' => $this->as['seller']->principal->personaId->value,
+            'lines' => [['product_id' => $product, 'quantity' => 1]]], IdempotencyKey::of(bin2hex(random_bytes(10)))));
+        for ($i = 0; $i < 10; ++$i) {
+            $place();
+        }
+        self::assertSame('RATE_LIMITED', self::code($place), 'the 11th order in a minute (v12 smell 7)');
+        $hub = self::connect(self::withDb((string) getenv('SILOKIT_TEST_PG_DSN'), self::$hubDb));
+        $freeze = $hub->query("SELECT freeze_id, scope, target_ref, record->>'audit_id' AS audit_id FROM silokit_freezes WHERE silo_id = '{$this->shop}'")->fetch();
+        self::assertSame(['account', $this->as['buyer']->principal->personaId->value], [$freeze['scope'], $freeze['target_ref']], 'the account is frozen');
+        self::assertSame(1, (int) $this->silo("SELECT count(*) FROM silokit_audit_records WHERE audit_id = '{$freeze['audit_id']}'"), 'and the freeze is audited');
+        self::assertSame(10, (int) $this->silo("SELECT count(*) FROM ecommerce_orders WHERE silo_id = '{silo}'"), 'the refused order left nothing behind');
     }
 
     public function testPartialSettlementAndRecoveryKeepMoneyOffUntilTheBooksAgree(): void
