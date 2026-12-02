@@ -24,7 +24,9 @@ final class PgAuditLog implements AuditLog
 
     public function head(Scope $stream): ?array
     {
-        $q = $this->pdo->prepare('SELECT sequence::text AS sequence, hash FROM silokit_audit_records WHERE stream_key = :s ORDER BY sequence DESC LIMIT 1');
+        // ORDER BY the numeric column, qualified: the text alias would sort '9' after '10' and jam the
+        // stream at its tenth record.
+        $q = $this->pdo->prepare('SELECT r.sequence::text AS sequence, r.hash FROM silokit_audit_records r WHERE r.stream_key = :s ORDER BY r.sequence DESC LIMIT 1');
         $q->execute(['s' => self::key($stream)]);
         $row = $q->fetch();
 

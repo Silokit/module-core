@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Fix: audit streams jammed at their tenth record.** `PgAuditLog::head()` and
+  `PgHubAuditLog::head()` ordered by the text alias of `sequence`, so `'9'` sorted after `'10'`: the
+  eleventh record reused sequence 10, every retry collided, and every audited action in that Silo (or
+  the Hub) failed with `AUDIT_UNAVAILABLE`. Found by `module-ecommerce`'s escrow tests, the first to
+  write more than ten records to one stream. Regression test writes 12 records to a Silo and the Hub.
 - Module foundations for Gate 2 (D28): `PgSiloWork` implements contracts `SiloWork` (rows, Audit and
   Outbox in one Silo transaction; per-Silo audit serialization; bounded retries on 40001/40P01).
   Silo migration 0004: `silokit_protect_table()` and `silokit_unprotected_tables()`. `Migrator`

@@ -11,6 +11,7 @@ use SiloKit\Contracts\Identifier\SiloId;
 use SiloKit\Core\Audit\AuditRecorder;
 use SiloKit\Core\Audit\AuditSequenceConflict;
 use SiloKit\Core\Postgres\PgAuditLog;
+use SiloKit\Core\Postgres\PgHubAuditLog;
 use SiloKit\Core\Tests\Doubles\FixedClock;
 
 /** Spec 14.4: audit tampering is prevented or detected. */
@@ -39,6 +40,27 @@ final class AuditStoreTest extends PgTestCase
         // Even the owner is stopped by the trigger.
         $this->expectException(\PDOException::class);
         self::$admin->exec('DELETE FROM silokit_audit_records');
+    }
+
+    /** Regression: head() sorted the sequence as text, so '9' came after '10' and every stream jammed at its tenth record. */
+    public function testStreamsKeepGrowingPastTenRecordsInSiloAndHub(): void
+    {
+        $context = self::context('SILO-TEN');
+        $tx = self::tx();
+        for ($i = 0; $i < 12; ++$i) {
+            $tx->run($context, fn (\PDO $p) => (new AuditRecorder(new PgAuditLog($p), new FixedClock()))
+                ->record($context, 'CREATE', 'order', null, AuditResult::Success));
+        }
+        $records = $tx->run($context, fn (\PDO $p) => (new PgAuditLog($p))->read(Scope::silo(SiloId::of('SILO-TEN'))));
+        self::assertSame(['12', $records[11]['hash']], [$records[11]['sequence'], $tx->run($context, fn (\PDO $p) => (new PgAuditLog($p))->head(Scope::silo(SiloId::of('SILO-TEN'))))['hash']]);
+        self::assertTrue(AuditChain::verify($records, ['sequence' => '12', 'head_hash' => $records[11]['hash']]));
+
+        $hub = self::appConnections()->get('hub');
+        for ($i = 0; $i < 12; ++$i) {
+            (new AuditRecorder(new PgHubAuditLog($hub), new FixedClock()))
+                ->recordToStream(Scope::hub(), $context, SiloId::of('SILO-TEN'), 'SUSPEND', 'silo', 'SILO-TEN', AuditResult::Success);
+        }
+        self::assertSame('12', (new PgHubAuditLog($hub))->head(Scope::hub())['sequence']);
     }
 
     public function testConcurrentWritersCannotShareASequence(): void

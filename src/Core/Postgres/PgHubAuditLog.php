@@ -18,7 +18,8 @@ final class PgHubAuditLog implements AuditLog
     public function head(Scope $stream): ?array
     {
         self::hubOnly($stream);
-        $row = $this->hub->query("SELECT sequence::text AS sequence, hash FROM silokit_hub_audit_records ORDER BY sequence DESC LIMIT 1")->fetch();
+        // ORDER BY the numeric column, qualified: the text alias would sort '9' after '10'.
+        $row = $this->hub->query("SELECT r.sequence::text AS sequence, r.hash FROM silokit_hub_audit_records r ORDER BY r.sequence DESC LIMIT 1")->fetch();
 
         return $row === false ? null : ['sequence' => $row['sequence'], 'hash' => $row['hash']];
     }
