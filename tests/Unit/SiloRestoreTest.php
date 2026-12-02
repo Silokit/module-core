@@ -26,6 +26,7 @@ use SiloKit\Core\Policy\PolicyDocument;
 use SiloKit\Core\Policy\PolicyEngine;
 use SiloKit\Contracts\Recovery\FinancialRecovery;
 use SiloKit\Core\Recovery\RecoveryReport;
+use SiloKit\Core\Recovery\ReportRecoveryPause;
 use SiloKit\Core\Recovery\RecoveryReports;
 use SiloKit\Core\Recovery\RecoveryStorage;
 use SiloKit\Core\Recovery\Restorer;
@@ -75,14 +76,19 @@ final class SiloRestoreTest extends TestCase implements Restorer, RecoveryStorag
 
     private function runRestore(?FinancialRecovery $finances = null, ?SiloContext $operator = null): RecoveryReport
     {
+        return $this->restorer($finances)
+            ->run($operator ?? $this->operator, SiloId::of(self::SHOP), Timestamp::parse('2026-12-01T10:00:00Z'), Timestamp::parse('2026-12-01T09:59:00Z'), 'disk failure');
+    }
+
+    private function restorer(?FinancialRecovery $finances = null): SiloRestore
+    {
         $policy = PolicyDocument::fromContract(['policy_id' => (string) Id::generate(IdType::Policy), 'version' => '1.0.0', 'silo_id' => 'SILO-PLATFORM',
             'rules' => [['rule_id' => 'ops', 'effect' => 'ALLOW', 'roles' => ['platform_operator'], 'actions' => ['RESTORE', 'DELETE'], 'resource_types' => ['silo']]]]);
         $authorizer = new Authorizer(new PolicyEngine($policy), new AuditRecorder(new InMemoryAuditLog(), new FixedClock()));
         $lifecycle = new SiloLifecycle($this->hub, $this->hub->registry(), $this, $authorizer, new Registry([], '0.1.0', '0.2.0'), new FixedClock());
 
-        return (new SiloRestore($lifecycle, $this->hub->registry(), $this->hub, $this, $this, $this->checkpoints, new CheckpointVerifier($this->keys),
-            $this, new FixedClock(new \DateTimeImmutable('2026-12-01T10:40:00Z')), false, $finances))
-            ->run($operator ?? $this->operator, SiloId::of(self::SHOP), Timestamp::parse('2026-12-01T10:00:00Z'), Timestamp::parse('2026-12-01T09:59:00Z'), 'disk failure');
+        return new SiloRestore($lifecycle, $this->hub->registry(), $this->hub, $this, $this, $this->checkpoints, new CheckpointVerifier($this->keys),
+            $this, new FixedClock(new \DateTimeImmutable('2026-12-01T10:40:00Z')), false, $finances);
     }
 
     // --- ports implemented by the test ---
@@ -121,6 +127,18 @@ final class SiloRestoreTest extends TestCase implements Restorer, RecoveryStorag
     public function save(array $report): void
     {
         $this->saved[] = $report;
+    }
+
+    public bool $reportsDown = false;
+
+    public function latest(SiloId $siloId): ?array
+    {
+        if ($this->reportsDown) {
+            throw new \RuntimeException('hub unreachable');
+        }
+        $mine = array_values(array_filter($this->saved, static fn (array $r): bool => ($r['scope']['silo_id'] ?? null) === $siloId->value));
+
+        return $mine === [] ? null : $mine[\count($mine) - 1];
     }
 
     public function prepare(SiloId $siloId, string $placementRef): void
@@ -218,6 +236,70 @@ final class SiloRestoreTest extends TestCase implements Restorer, RecoveryStorag
         self::assertTrue($report->isEnabled('access'), 'safe services resume earlier');
         self::assertFalse($report->isEnabled('payout'));
         self::assertFalse($report->isEnabled('refund'));
+    }
+
+    public function testMoneyResumesLaterInANewReportOnceReconciliationPasses(): void
+    {
+        $provider = false;
+        $finances = new class($provider) implements FinancialRecovery {
+            public function __construct(public bool $provider)
+            {
+            }
+
+            public function reconcile(SiloId $siloId): array
+            {
+                return ['ledger_reconciliation' => true, 'provider_reconciliation' => $this->provider, 'financial_integrity' => true];
+            }
+        };
+        $first = $this->runRestore($finances);
+        $pause = new ReportRecoveryPause($this);
+        self::assertSame([false, true, true], [$pause->paused(SiloId::of(self::SHOP), 'access'), $pause->paused(SiloId::of(self::SHOP), 'payout'),
+            $pause->paused(SiloId::of(self::SHOP), 'withdrawal')], 'open for business, money paused');
+
+        $finances->provider = true;
+        $resumed = $this->restorer($finances)->resumeMoney($this->operator, SiloId::of(self::SHOP));
+        self::assertNotSame($first->recoveryId->value, $resumed->recoveryId->value, 'a new report; the failed check is not overridden');
+        self::assertSame('failed', $this->saved[\count($this->saved) - 2]['checks']['provider_reconciliation'], 'history kept');
+        self::assertSame(['passed', true, true], [$resumed->check('provider_reconciliation'), $resumed->isEnabled('payout'), $resumed->isEnabled('access')]);
+        self::assertSame([false, false], [$pause->paused(SiloId::of(self::SHOP), 'payout'), $pause->paused(SiloId::of(self::SHOP), 'escrow_release')]);
+        self::assertSame($first->toContract()['service_restored_at'], $resumed->toContract()['service_restored_at'], 'reopening time carried over');
+    }
+
+    public function testResumingNeedsRestoreAuthorityAndARestoreAndThePauseFailsClosed(): void
+    {
+        $pause = new ReportRecoveryPause($this);
+        self::assertFalse($pause->paused(SiloId::of(self::SHOP), 'payout'), 'never restored: not paused');
+        self::assertTrue($pause->paused(SiloId::of(self::SHOP), 'teleport'), 'an unknown operation is paused even before any restore');
+        foreach ([fn () => $this->restorer()->resumeMoney($this->operator, SiloId::of(self::SHOP))] as $noRestore) {
+            try {
+                $noRestore();
+                self::fail('Resumed without a restore.');
+            } catch (SiloKitException $e) {
+                self::assertSame(ErrorCode::InvalidTransition, $e->errorCode);
+            }
+        }
+        $this->singlePrimary = false;
+        $this->runRestore(); // the Silo stays closed: no single writable primary confirmed
+        try {
+            $this->restorer()->resumeMoney($this->operator, SiloId::of(self::SHOP));
+            self::fail('Resumed money in a Silo that never reopened.');
+        } catch (SiloKitException $e) {
+            self::assertSame(ErrorCode::RecoveryMode, $e->errorCode);
+        }
+        $this->setUp();
+        $this->singlePrimary = true;
+        $this->runRestore();
+        try {
+            $this->restorer()->resumeMoney(Contexts::persona(['owner'], self::SHOP), SiloId::of(self::SHOP));
+            self::fail('A shop owner resumed money.');
+        } catch (SiloKitException $e) {
+            self::assertSame(ErrorCode::PolicyDenied, $e->errorCode);
+        }
+        self::assertTrue($this->restorer()->resumeMoney($this->operator, SiloId::of(self::SHOP))->isEnabled('access'));
+        self::assertTrue($pause->paused(SiloId::of(self::SHOP), 'payout'), 'no financial module: money stays off');
+        self::assertTrue($pause->paused(SiloId::of(self::SHOP), 'teleport'), 'unknown operation');
+        $this->reportsDown = true;
+        self::assertTrue($pause->paused(SiloId::of(self::SHOP), 'access'), 'cannot tell: paused');
     }
 
     public function testOnlyAuthorizedOperatorsRestoreAndDeletedSilosCant(): void

@@ -2,6 +2,10 @@
 
 ## Unreleased (0.1.0-dev)
 
+- Money after a restore: `SiloRestore::resumeMoney()` (new report continuing the latest, financial
+  checks re-run), `RecoveryReport::continueFrom()`, `RecoveryReports::latest()`, and
+  `ReportRecoveryPause` (contracts `RecoveryPause`, fails closed). Before this, money that stayed off
+  after a restore had no way to resume.
 - `FinancialRecovery` now comes from module-core-contracts (`SiloKit\Contracts\Recovery`), so
   `module-ecommerce` can implement it without depending on Core.
 - **Fix: audit streams jammed at their tenth record.** `PgAuditLog::head()` and

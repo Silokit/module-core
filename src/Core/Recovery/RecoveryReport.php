@@ -48,6 +48,36 @@ final class RecoveryReport
         return new self(Id::generate(IdType::Recovery), $scope, $incidentAt, $recoveredTo, $liveMoney);
     }
 
+    /** The financial checks the financial module answers (FinancialRecovery). */
+    public const FINANCIAL_CHECKS = ['ledger_reconciliation', 'provider_reconciliation', 'financial_integrity'];
+
+    /**
+     * A new report that continues $previous for the same restore: its non-financial checks and its
+     * reopening are carried over; the financial checks start again (a failed check is never overridden
+     * in place, so re-checking is a new report).
+     *
+     * @param array<string, mixed> $previous contracts security/recovery-report
+     */
+    public static function continueFrom(array $previous): self
+    {
+        $scope = $previous['scope']['type'] === 'hub' ? Scope::hub() : Scope::silo(\SiloKit\Contracts\Identifier\SiloId::of($previous['scope']['silo_id']));
+        $next = new self(Id::generate(IdType::Recovery), $scope, Timestamp::parse($previous['incident_at']), Timestamp::parse($previous['recovered_to']),
+            (bool) $previous['live_money']);
+        foreach ($previous['checks'] as $check => $status) {
+            if (!\in_array($check, self::FINANCIAL_CHECKS, true) && \array_key_exists($check, $next->checks)) {
+                $next->checks[$check] = $status;
+            }
+        }
+        foreach ($previous['operations'] as $op) {
+            if ($op['operation'] === 'access' && $op['enabled'] === true && $op['enabled_at'] !== null) {
+                $next->enabled['access'] = Timestamp::parse($op['enabled_at']);
+                $next->serviceRestoredAt = Timestamp::parse($previous['service_restored_at']);
+            }
+        }
+
+        return $next;
+    }
+
     public function pass(string $check): void
     {
         $this->set($check, 'passed');

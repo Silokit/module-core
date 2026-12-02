@@ -161,6 +161,12 @@ final class SiloLifecycle
         return true;
     }
 
+    /** The authority to restore a Silo, also needed to resume its money after a restore. */
+    public function authorizeRecovery(SiloContext $operator, SiloId $siloId): void
+    {
+        $this->authorize($operator, 'RESTORE', $siloId);
+    }
+
     /** Reopens a restored Silo (migrating -> active) only with one writable primary and reconciled checks. */
     public function finishRestore(SiloContext $operator, SiloId $siloId, bool $singleWritablePrimary, bool $reconciled): void
     {

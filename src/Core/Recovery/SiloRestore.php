@@ -116,6 +116,40 @@ final class SiloRestore
         return $report;
     }
 
+    /**
+     * After a restore whose financial checks didn't all pass (an unknown provider outcome, a discrepancy
+     * that has since been fixed): re-runs them and enables the money operations they now allow, in a new
+     * report that continues the latest one. Only someone with restore authority may do it; without a
+     * financial module the checks stay pending and money stays off.
+     */
+    public function resumeMoney(SiloContext $operator, SiloId $siloId): RecoveryReport
+    {
+        $this->lifecycle->authorizeRecovery($operator, $siloId);
+        $previous = $this->reports->latest($siloId) ?? throw new SiloKitException(ErrorCode::InvalidTransition, 'This Silo has no recovery to resume.');
+        $report = RecoveryReport::continueFrom($previous);
+        if (!$report->isEnabled('access')) {
+            throw new SiloKitException(ErrorCode::RecoveryMode, 'The Silo has not reopened after its restore.');
+        }
+        if ($this->finances !== null) {
+            try {
+                foreach ($this->finances->reconcile($siloId) as $check => $passed) {
+                    $passed === true ? $report->pass($check) : $report->fail($check);
+                }
+            } catch (\Throwable) {
+                $report->fail('financial_integrity');
+            }
+        }
+        $now = $this->clock->now();
+        foreach (RecoveryReport::OPERATIONS as $op) {
+            if ($op !== 'access' && $report->canEnable($op)) {
+                $report->enable($op, $now);
+            }
+        }
+        $this->reports->save($report->toContract());
+
+        return $report;
+    }
+
     /** The restored audit stream is intact and reaches the latest signed checkpoint (no lost tail). */
     private function auditConsistent(SiloId $siloId, string $placementRef): bool
     {

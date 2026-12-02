@@ -77,6 +77,32 @@ final class RecoveryAndHubEventsPgTest extends PgTestCase
         self::assertSame([['silo_id' => 'SILO-RCV', 'restored' => '2026-12-01T10:30:00Z']], $rows);
     }
 
+    public function testTheLatestReportPerSiloDecidesTheRecoveryPause(): void
+    {
+        $hub = self::connect(self::withDb((string) getenv('SILOKIT_TEST_PG_DSN'), self::$hubDb));
+        $reports = new PgRecoveryReports($hub);
+        $pause = new \SiloKit\Core\Recovery\ReportRecoveryPause($reports);
+        $first = RecoveryReport::start(Scope::silo(SiloId::of('SILO-PSE')), Timestamp::parse('2026-12-01T10:00:00Z'), Timestamp::parse('2026-12-01T09:59:00Z'), false);
+        foreach (RecoveryReport::ACCESS_REQUIRES as $check) {
+            $first->pass($check);
+        }
+        $first->enable('access', Timestamp::parse('2026-12-01T10:30:00Z'));
+        $reports->save($first->toContract());
+        self::assertTrue($pause->paused(SiloId::of('SILO-PSE'), 'payout'));
+
+        $next = RecoveryReport::continueFrom($first->toContract());
+        foreach (RecoveryReport::CHECKS as $check) {
+            if ($next->check($check) !== 'passed') {
+                $next->pass($check);
+            }
+        }
+        $next->enable('payout', Timestamp::parse('2026-12-01T11:00:00Z'));
+        $reports->save($next->toContract());
+        self::assertSame($next->recoveryId->value, $reports->latest(SiloId::of('SILO-PSE'))['recovery_id']);
+        self::assertFalse($pause->paused(SiloId::of('SILO-PSE'), 'payout'));
+        self::assertNull($reports->latest(SiloId::of('SILO-NEVER-RESTORED')));
+    }
+
     public function testHubEventsAreRelayedOnceWithHubReceipts(): void
     {
         $hub = self::connect(self::withDb((string) getenv('SILOKIT_TEST_PG_DSN'), self::$hubDb));
