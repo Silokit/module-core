@@ -22,7 +22,7 @@ use SiloKit\Contracts\Time\Clock;
 use SiloKit\Core\Lifecycle\Guards;
 
 /**
- * Module installation (spec 5.2, 5.5; contracts module-installation lifecycle). Privileged: INSTALL on
+ * Module installation (spec 5.2, 5.5; contracts module-installation lifecycle). Privileged: INSTALL_MODULE (the contract's action for POST /modules/installations) on
  * "module" under Policy, audited. requested -> validating -> installed | rejected, with every guard
  * checked: pinned_version, signature (provenance signed by a trusted release key, artifact digest
  * computed here), approved_source, compatible and no_cycles (the whole set, with the candidate, must
@@ -62,7 +62,7 @@ final class Installer
             || !\is_string($version) || preg_match(self::SEMVER, $version) !== 1) {
             throw new SiloKitException(ErrorCode::ValidationFailed, 'Install an exact version: {"name", "version"}; ranges are not accepted.');
         }
-        $decision = $this->authorization->authorize(new PolicyRequest($operator, 'INSTALL', 'module', $name, ['version' => $version]), sensitive: true);
+        $decision = $this->authorization->authorize(new PolicyRequest($operator, 'INSTALL_MODULE', 'module', $name, ['version' => $version]), sensitive: true);
 
         $machine = Machines::get('module-installation');
         $record = [
@@ -97,7 +97,7 @@ final class Installer
         $this->store->save($record, new EventEnvelope(Id::generate(IdType::Event), 'ModuleInstalled', 1, Scope::hub(), 'module', $name, 1,
             $this->clock->now(), 'module-core', $operator->correlationId, null, $operator->requestId,
             ['installation_id' => $record['installation_id'], 'name' => $name, 'version' => $version]));
-        $this->audit->record($operator, 'INSTALL', 'module', $name, AuditResult::Success, "{$name}@{$version}", null,
+        $this->audit->record($operator, 'INSTALL_MODULE', 'module', $name, AuditResult::Success, "{$name}@{$version}", null,
             ['installation_id' => $record['installation_id'], 'artifact_digest' => $record['artifact_digest']]);
 
         return $record;
@@ -160,7 +160,7 @@ final class Installer
         $record['status'] = 'rejected';
         $record['rejection_code'] = $code->value;
         $this->store->save($record);
-        $this->audit->record($operator, 'INSTALL', 'module', $record['name'], AuditResult::Denied, "guard_failed:{$guard}");
+        $this->audit->record($operator, 'INSTALL_MODULE', 'module', $record['name'], AuditResult::Denied, "guard_failed:{$guard}");
 
         return $record;
     }

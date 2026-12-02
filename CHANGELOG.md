@@ -11,7 +11,7 @@
   credential use (when the request carries `credentialId` and a device id) and refuses a replayed
   credential (`UNAUTHENTICATED`); Silo-access denials now carry the address (smell 1).
 - **Module installation** (spec 5.5, contracts module-installation lifecycle). `Module\Installer`
-  installs an exact version only, as an authorized and audited `INSTALL` on `module`, and checks
+  installs an exact version only, as an authorized and audited `INSTALL_MODULE` on `module`, and checks
   every contract guard: `pinned_version`, `signature` (artifact digest computed locally; provenance
   verified with Ed25519 against a trusted release key), `approved_source`, `compatible` and
   `no_cycles` (the whole module set with the candidate must pass the Registry) and

@@ -64,7 +64,7 @@ final class InstallerTest extends TestCase implements ArtifactSource, ReleaseKey
         ]);
         $this->policies = new InMemoryPolicyStore();
         $this->policies->active['SILO-PLATFORM'] = PolicyDocument::fromContract(['policy_id' => (string) Id::generate(IdType::Policy), 'version' => '1.0.0',
-            'silo_id' => 'SILO-PLATFORM', 'rules' => [['rule_id' => 'ops', 'effect' => 'ALLOW', 'roles' => ['platform_operator'], 'actions' => ['INSTALL'], 'resource_types' => ['module']]]]);
+            'silo_id' => 'SILO-PLATFORM', 'rules' => [['rule_id' => 'ops', 'effect' => 'ALLOW', 'roles' => ['platform_operator'], 'actions' => ['INSTALL_MODULE'], 'resource_types' => ['module']]]]);
         $this->audit = new InMemoryAuditLog();
     }
 
