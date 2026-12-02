@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SiloKit\Core\Recovery;
 
+use SiloKit\Contracts\Recovery\FinancialRecovery;
 use SiloKit\Contracts\Audit\AuditChain;
 use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Contracts\Error\ErrorCode;

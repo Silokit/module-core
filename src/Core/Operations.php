@@ -34,7 +34,7 @@ use SiloKit\Core\Postgres\PgRecoveryReports;
 use SiloKit\Core\Postgres\PgRecoveryStorage;
 use SiloKit\Core\Postgres\PgSiloAdministration;
 use SiloKit\Core\Postgres\PgSiloStorage;
-use SiloKit\Core\Recovery\FinancialRecovery;
+use SiloKit\Contracts\Recovery\FinancialRecovery;
 use SiloKit\Core\Recovery\Restorer;
 use SiloKit\Core\Recovery\SiloRestore;
 

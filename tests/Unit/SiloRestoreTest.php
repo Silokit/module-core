@@ -24,7 +24,7 @@ use SiloKit\Core\Module\Registry;
 use SiloKit\Core\Policy\Authorizer;
 use SiloKit\Core\Policy\PolicyDocument;
 use SiloKit\Core\Policy\PolicyEngine;
-use SiloKit\Core\Recovery\FinancialRecovery;
+use SiloKit\Contracts\Recovery\FinancialRecovery;
 use SiloKit\Core\Recovery\RecoveryReport;
 use SiloKit\Core\Recovery\RecoveryReports;
 use SiloKit\Core\Recovery\RecoveryStorage;

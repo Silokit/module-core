@@ -2,6 +2,8 @@
 
 ## Unreleased (0.1.0-dev)
 
+- `FinancialRecovery` now comes from module-core-contracts (`SiloKit\Contracts\Recovery`), so
+  `module-ecommerce` can implement it without depending on Core.
 - **Fix: audit streams jammed at their tenth record.** `PgAuditLog::head()` and
   `PgHubAuditLog::head()` ordered by the text alias of `sequence`, so `'9'` sorted after `'10'`: the
   eleventh record reused sequence 10, every retry collided, and every audited action in that Silo (or
