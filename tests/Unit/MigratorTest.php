@@ -39,4 +39,16 @@ final class MigratorTest extends TestCase
         // Trigger definitions that mention TRUNCATE or DELETE as events are fine.
         self::assertSame([], Migrator::violations("CREATE TRIGGER x BEFORE UPDATE OR DELETE ON t FOR EACH ROW EXECUTE FUNCTION f();\nCREATE TRIGGER y BEFORE TRUNCATE ON t FOR EACH STATEMENT EXECUTE FUNCTION f();"));
     }
+
+    public function testNamespacesAreModulesOrApplications(): void
+    {
+        foreach (['module:Ecommerce', 'app:', 'core:x', 'module:a', 'app:my_app', 'app:x/../y'] as $bad) {
+            try {
+                (new Migrator())->migrate($this->createStub(\PDO::class), __DIR__, $bad);
+                self::fail("accepted namespace {$bad}");
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString("'app:<name>'", $e->getMessage());
+            }
+        }
+    }
 }

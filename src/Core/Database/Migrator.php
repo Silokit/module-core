@@ -9,7 +9,8 @@ namespace SiloKit\Core\Database;
  * Migrations only add (spec 3.6): destructive statements are refused before anything runs, and an
  * applied migration whose file has changed stops the run.
  *
- * Modules migrate in their own namespace ("module:ecommerce"), so their ids never collide with Core's
+ * Modules migrate in their own namespace ("module:ecommerce"), applications in theirs ("app:myapp"),
+ * so their ids never collide with Core's
  * or each other's. In a Silo database, every migration must leave every table that has a silo_id
  * column under Core's forced row-level security (silokit_unprotected_tables(), silo migration 0004);
  * otherwise it is rolled back.
@@ -49,8 +50,8 @@ final class Migrator
      */
     public function migrate(\PDO $pdo, string $directory, string $namespace = ''): array
     {
-        if ($namespace !== '' && preg_match('/^module:[a-z][a-z0-9-]{1,63}$/D', $namespace) !== 1) {
-            throw new \InvalidArgumentException("Migration namespace must be 'module:<name>'.");
+        if ($namespace !== '' && preg_match('/^(module|app):[a-z][a-z0-9-]{1,63}$/D', $namespace) !== 1) {
+            throw new \InvalidArgumentException("Migration namespace must be 'module:<name>' or 'app:<name>'.");
         }
         $prefix = $namespace === '' ? '' : "{$namespace}/";
         $files = glob(rtrim($directory, '/') . '/*.sql') ?: [];

@@ -2,6 +2,7 @@
 
 ## Unreleased (0.1.0-dev)
 
+- Migrator: applications migrate in their own namespace (`app:<name>`), next to `module:<name>`.
 - **Sensitive changes (v12.1.1 §11.3–11.4):** `Change\SensitiveChanges`, the approval workflow and
   Core's `ApprovedChanges`. A proposal's after-state is the exact operation; the approval binds to its
   digest. Validation must pass, the approver is never the proposer, execution re-checks the digest,
