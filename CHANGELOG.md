@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Boot (D36):** `Boot\Boot::application($projectDir, $runtime, $clock)` reads silokit.yaml, finds the
+  modules it names among Composer-installed packages declaring `extra.silokit.provider`, checks each
+  manifest version against its pin, boots providers in dependency order and returns the facade. No
+  hand-wiring. `Kernel::postgres` accepts a closure that builds the Registry once Core is wired.
+- **Fix:** `Kernel::work()` returns one shared unit of work. It returned a new one per call, so a module
+  holding one instance as its Authorization while the application ran another fell back to a separate
+  session and was denied.
 - `PgAuditWriter` takes the Silo stream's lock and waits at most 5 s (`lock_timeout`): a writer
   waiting on a transaction its own request holds now fails as `AUDIT_UNAVAILABLE` instead of hanging.
   Gate 2 acceptance adds Sniffer Dog freezing an account that orders too fast, with the freeze audited.

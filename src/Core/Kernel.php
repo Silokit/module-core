@@ -39,6 +39,7 @@ final class Kernel
     public const CONTRACTS_VERSION = '0.2.0';
 
     private readonly Authorizer $authorizer;
+    private ?PgSiloWork $work = null;
 
     public function __construct(
         private readonly SiloResolver $resolver,
@@ -58,9 +59,14 @@ final class Kernel
      *
      * @param array{connections: array<string, array{dsn: string, username: string, password: string}>,
      *              hub_connection: string, placements: array<string, string>} $config
+     * $modules is a ready Registry, or a closure that builds one once Core is wired (Boot, D36): it gets
+     * a provisional kernel sharing this kernel's connections, Hub, resolver, Policy and audit, plus the
+     * connections, the Hub connection name and the placements.
+     *
+     * @param Registry|\Closure(self, PgConnections, string, Placements, PgHub): Registry $modules
      * @throws \InvalidArgumentException on inconsistent configuration (fails at boot, not mid-request)
      */
-    public static function postgres(array $config, Registry $modules, Clock $clock, ?SecuritySignals $signals = null): self
+    public static function postgres(array $config, Registry|\Closure $modules, Clock $clock, ?SecuritySignals $signals = null): self
     {
         $connections = new PgConnections($config['connections'] ?? []);
         $hubName = $config['hub_connection'] ?? '';
@@ -88,15 +94,20 @@ final class Kernel
             }
         };
 
-        return new self(
-            new Resolver(new CachedMembershipDirectory($hub->memberships(), $clock), $hub->servicePrincipals(), $hub->silos(), $placements, $clock, $signals),
-            new PgPolicyStore($tx),
-            new PgAuditWriter($tx, $clock),
-            $modules,
-            $tx,
-            $signals,
-            $clock,
-        );
+        $resolver = new Resolver(new CachedMembershipDirectory($hub->memberships(), $clock), $hub->servicePrincipals(), $hub->silos(), $placements, $clock, $signals);
+        $policies = new PgPolicyStore($tx);
+        $audit = new PgAuditWriter($tx, $clock);
+        if ($modules instanceof \Closure) {
+            $provisional = new self($resolver, $policies, $audit, new Registry([], self::VERSION, self::CONTRACTS_VERSION), $tx, $signals, $clock);
+            $modules = $modules($provisional, $connections, $hubName, $placements, $hub);
+        }
+
+        $kernel = new self($resolver, $policies, $audit, $modules, $tx, $signals, $clock);
+        if (isset($provisional)) {
+            $kernel->work = $provisional->work(); // modules hold this unit of work; the application must run the same one
+        }
+
+        return $kernel;
     }
 
     /** Steps 1–5. Pass live: true for money and administrative actions (F7). */
@@ -134,10 +145,13 @@ final class Kernel
      * Atomic module work (contracts SiloWork). Its authorization() is transaction-aware: modules pass it
      * as their Authorization, so Policy and allowed sensitive decisions use the work's own transaction,
      * and denials are audited right after it ends, even when it rolls back.
+     *
+     * One instance per kernel: Authorization is transaction-aware only for the instance whose run() is
+     * open, so modules and the application must share it.
      */
     public function work(): PgSiloWork
     {
-        return new PgSiloWork($this->transactions(), $this->clock ?? throw new \LogicException('This kernel has no clock configured.'), 3,
+        return $this->work ??= new PgSiloWork($this->transactions(), $this->clock ?? throw new \LogicException('This kernel has no clock configured.'), 3,
             $this->authorizer, $this->audit, $this->signals);
     }
 
