@@ -41,6 +41,8 @@ use SiloKit\Core\Recovery\Restorer;
 use SiloKit\Core\Recovery\RestoreResult;
 use SiloKit\Core\Tests\Doubles\FixedClock;
 use SiloKit\Ecommerce\Escrow\Escrows;
+use SiloKit\Ecommerce\Escrow\Shortfalls;
+use SiloKit\Ecommerce\Fee\Fees;
 use SiloKit\Ecommerce\Ledger\Ledger;
 use SiloKit\Ecommerce\Order\Orders;
 use SiloKit\Ecommerce\Payment\PaymentIntents;
@@ -84,6 +86,8 @@ final class Gate2AcceptancePgTest extends PgTestCase implements WebhookSecrets
     private Ledger $ledger;
     private Wallets $wallets;
     private Escrows $escrows;
+    private Fees $fees;
+    private Shortfalls $shortfalls;
     private Orders $orders;
     private PaymentIntents $intents;
     private Webhooks $webhooks;
@@ -154,6 +158,10 @@ final class Gate2AcceptancePgTest extends PgTestCase implements WebhookSecrets
             ['rule_id' => 'support-resolves', 'effect' => 'ALLOW', 'roles' => ['support'], 'actions' => ['APPROVE'], 'resource_types' => ['dispute']],
             ['rule_id' => 'support-refunds', 'effect' => 'ALLOW', 'roles' => ['support'], 'actions' => ['REFUND'], 'resource_types' => ['escrow']],
             ['rule_id' => 'payments', 'effect' => 'ALLOW', 'roles' => ['payments'], 'actions' => ['RECEIVE_WEBHOOK'], 'resource_types' => ['payment_intent']],
+            ['rule_id' => 'payments-reversals', 'effect' => 'ALLOW', 'roles' => ['payments'], 'actions' => ['RECORD_REVERSAL'], 'resource_types' => ['escrow']],
+            ['rule_id' => 'finance-fees', 'effect' => 'ALLOW', 'roles' => ['finance'], 'actions' => ['CREATE', 'CONFIGURE', 'COLLECT'],
+                'resource_types' => ['fee_rule', 'fee_collection', 'fee_entitlement']],
+            ['rule_id' => 'finance-shortfall', 'effect' => 'ALLOW', 'roles' => ['finance'], 'actions' => ['COLLECT', 'WRITE_OFF'], 'resource_types' => ['reversal_receivable']],
             ['rule_id' => 'sniffer', 'effect' => 'ALLOW', 'service_principal_ids' => [$sniffer->value], 'actions' => ['FREEZE'], 'resource_types' => ['freeze']],
         ]);
 
@@ -175,7 +183,7 @@ final class Gate2AcceptancePgTest extends PgTestCase implements WebhookSecrets
             'maintenance' => ['pl-main' => 'silo_maint'], 'signing' => ['keys_dir' => self::$keysDir, 'key_ref' => 'vault://audit/checkpoint-2026'],
             'checkpoints_dir' => self::$checkpointsDir, 'placements' => ['pl-main' => 'silo_main']], $this->kernel, self::$clock);
 
-        foreach (['buyer' => $this->shop, 'seller' => $this->shop, 'support' => $this->shop, 'payments' => $this->shop, 'finance' => $this->shop,
+        foreach (['buyer' => $this->shop, 'seller' => $this->shop, 'support' => $this->shop, 'payments' => $this->shop, 'finance' => $this->shop, 'platform' => $this->shop,
             'platform_operator' => self::PLATFORM, 'security_lead' => self::PLATFORM] as $role => $silo) {
             $person = Id::generate(IdType::Person);
             $persona = Id::generate(IdType::Persona);
@@ -204,7 +212,9 @@ final class Gate2AcceptancePgTest extends PgTestCase implements WebhookSecrets
         $this->provider = new TestProvider();
         $this->ledger = new Ledger(self::$clock);
         $this->wallets = new Wallets($this->ledger, $freezeCheck, self::$clock);
-        $this->escrows = new Escrows($this->ledger, $this->wallets, $authorization, $freezeCheck, self::$clock);
+        $this->fees = new Fees($this->ledger, $this->wallets, $authorization, self::$clock);
+        $this->escrows = new Escrows($this->ledger, $this->wallets, $authorization, $freezeCheck, self::$clock, $this->fees);
+        $this->shortfalls = new Shortfalls($this->ledger, $this->wallets, $authorization);
         $this->orders = new Orders($this->escrows, $authorization, self::$clock, $signals);
         $this->intents = new PaymentIntents([TestProvider::NAME => $this->provider], $this->escrows, $authorization, self::$clock, $this->orders);
         $this->webhooks = new Webhooks($this->intents, $this, self::$clock, $signals);
@@ -338,6 +348,51 @@ final class Gate2AcceptancePgTest extends PgTestCase implements WebhookSecrets
         $this->as('seller', fn ($tx, $who) => $this->payouts->submit($tx, $who, Id::of(IdType::Payout, $payout['payout_id'])));
         self::assertSame('succeeded', $this->as('seller', fn ($tx, $who) => $this->payouts->outcome($tx, $who, Id::of(IdType::Payout, $payout['payout_id']), 'succeeded', 'bank-1'))['status']);
         self::assertSame('4000', $this->available());
+
+        $this->assertFinancialInvariants();
+    }
+
+    /**
+     * Fees (F2) and chargebacks (F3, PT19), decided 3 Dec 2026, under stored Policy: the seller is paid
+     * net of the fee, the platform collects its fees into its own wallet in the shop's Silo, and a
+     * chargeback after completion leaves the sale's history alone while the seller repays it.
+     */
+    public function testFeesAreCollectedAndAChargebackAfterCompletionIsBorneByTheSeller(): void
+    {
+        $rule = Id::generate(IdType::FeeRule)->value;
+        $this->as('finance', fn ($tx, $who) => $this->fees->define($tx, $who, ['fee_rule_id' => $rule, 'version' => '1.0.0', 'type' => 'basis_points',
+            'basis_points' => 1000, 'rounding' => 'half_up', 'payer' => 'seller', 'effective_from' => '2026-01-01T00:00:00Z']));
+        self::assertSame('POLICY_DENIED', self::code(fn () => $this->as('seller', fn ($tx, $who) => $this->fees->define($tx, $who, ['fee_rule_id' => Id::generate(IdType::FeeRule)->value,
+            'version' => '1.0.0', 'type' => 'basis_points', 'basis_points' => 0, 'rounding' => 'half_up', 'payer' => 'seller', 'effective_from' => '2026-01-01T00:00:00Z']))),
+            'a seller cannot set their own fees');
+
+        [$order, $escrow] = $this->paidOrder(4500, 2);
+        $this->as('seller', fn ($tx, $who) => $this->orders->deliver($tx, $who, Id::of(IdType::Order, $order)));
+        self::assertSame('completed', $this->as('buyer', fn ($tx, $who) => $this->orders->confirm($tx, $who, Id::of(IdType::Order, $order), IdempotencyKey::of('confirm-' . $order)))['status']);
+        self::assertSame('8100', $this->available(), '9000 less the 10% fee');
+        self::assertSame(['RELEASED', '8100', '900'], [$this->silo("SELECT state FROM ecommerce_escrows WHERE escrow_id = '{$escrow}'"),
+            (string) $this->silo("SELECT released FROM ecommerce_escrows WHERE escrow_id = '{$escrow}'"), (string) $this->silo("SELECT fee_allocated FROM ecommerce_escrows WHERE escrow_id = '{$escrow}'")]);
+
+        $platform = $this->as['platform']->principal->personaId;
+        $this->as('finance', fn ($tx, $who) => $this->fees->setPlatformPersona($tx, $who, $platform));
+        self::assertCount(1, $this->as('finance', fn ($tx, $who) => $this->fees->collect($tx, $who, Currency::of('ZAR'))));
+        $platformWallet = $this->as('platform', fn ($tx, $who) => $this->wallets->open($tx, $who, $platform, Currency::of('ZAR')));
+        self::assertSame('900', $this->as('platform', fn ($tx, $who) => $this->wallets->projection($tx, $who, Id::of(IdType::Wallet, $platformWallet['wallet_id'])))['balances']['available']);
+
+        // PT19: a chargeback on the completed sale. The sale's history stays; the seller owes it and repays from their wallet.
+        $before = $this->silo("SELECT row_to_json(e)::text FROM (SELECT state, funded, held, released, fee_allocated, reversed, version FROM ecommerce_escrows WHERE escrow_id = '{$escrow}') e");
+        $case = $this->as('payments', fn ($tx, $who) => $this->escrows->notifyReversal($tx, $who, Id::of(IdType::Escrow, $escrow), 'chargeback', Money::of(9000, 'ZAR'), 'cb-g2-1', 'evt-cb-g2-1'));
+        self::assertSame('POLICY_DENIED', self::code(fn () => $this->as('buyer', fn ($tx, $who) => $this->escrows->confirmReversal($tx, $who, Id::of(IdType::Case_, $case['case_id'])))));
+        $done = $this->as('payments', fn ($tx, $who) => $this->escrows->confirmReversal($tx, $who, Id::of(IdType::Case_, $case['case_id'])));
+        self::assertSame(['confirmed', '0', '9000'], [$done['status'], $done['applied_to_held']['amount'], $done['shortfall']['amount']]);
+        self::assertSame($before, $this->silo("SELECT row_to_json(e)::text FROM (SELECT state, funded, held, released, fee_allocated, reversed, version FROM ecommerce_escrows WHERE escrow_id = '{$escrow}') e"),
+            'a completed sale is never rewritten');
+        $seller = $this->as['seller']->principal->personaId;
+        self::assertSame(8100, $this->as('finance', fn ($tx, $who) => $this->shortfalls->collect($tx, $who, $seller, Currency::of('ZAR')))->minor, 'all the seller has');
+        self::assertSame('0', $this->available());
+        self::assertSame(900, $this->as('finance', fn ($tx, $who) => $this->shortfalls->owed($tx, $who, $seller, Currency::of('ZAR')))->minor);
+        $this->as('finance', fn ($tx, $who) => $this->shortfalls->writeOff($tx, $who, $seller, Money::of(900, 'ZAR'), 'platform absorbs the fee part of the chargeback'));
+        self::assertSame(0, $this->as('finance', fn ($tx, $who) => $this->shortfalls->owed($tx, $who, $seller, Currency::of('ZAR')))->minor);
 
         $this->assertFinancialInvariants();
     }
