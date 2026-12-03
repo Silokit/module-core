@@ -2,6 +2,12 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Sensitive changes (v12.1.1 §11.3–11.4):** `Change\SensitiveChanges`, the approval workflow and
+  Core's `ApprovedChanges`. A proposal's after-state is the exact operation; the approval binds to its
+  digest. Validation must pass, the approver is never the proposer, execution re-checks the digest,
+  and every step is authorized and audited (each step written before it is audited). Hub migration
+  0007, with lifecycle, immutable proposals and approval binding enforced in the database (NULL-safe).
+  Booted applications get it as `Application::$changes`; modules as `Services::approvedChanges()`.
 - **Boot (D36):** `Boot\Boot::application($projectDir, $runtime, $clock)` reads silokit.yaml, finds the
   modules it names among Composer-installed packages declaring `extra.silokit.provider`, checks each
   manifest version against its pin, boots providers in dependency order and returns the facade. No

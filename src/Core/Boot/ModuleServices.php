@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SiloKit\Core\Boot;
 
 use SiloKit\Contracts\Audit\AuditWriter;
+use SiloKit\Contracts\Change\ApprovedChanges;
 use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Contracts\Database\SiloWork;
 use SiloKit\Contracts\Error\ErrorCode;
@@ -37,6 +38,7 @@ final class ModuleServices implements Services
         private readonly Authorization $ownSessionAuthorization,
         private readonly AuditWriter $ownSessionAudit,
         private readonly RecoveryPause $recoveryPause,
+        private readonly ApprovedChanges $approvedChanges,
         private readonly SiloRegistry $silos,
         private readonly Placements $placements,
         private readonly SiloId $platformSiloId,
@@ -99,6 +101,11 @@ final class ModuleServices implements Services
     public function recoveryPause(): RecoveryPause
     {
         return $this->recoveryPause;
+    }
+
+    public function approvedChanges(): ApprovedChanges
+    {
+        return $this->approvedChanges;
     }
 
     public function environment(): string

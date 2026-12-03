@@ -14,6 +14,7 @@ use SiloKit\Contracts\Security\SecurityExtension;
 use SiloKit\Contracts\Security\SecuritySignals;
 use SiloKit\Contracts\Security\SignalDecision;
 use SiloKit\Contracts\Time\Clock;
+use SiloKit\Core\Change\SensitiveChanges;
 use SiloKit\Core\Config\AppConfig;
 use SiloKit\Core\Database\PgConnections;
 use SiloKit\Core\Database\SiloTransaction;
@@ -71,11 +72,12 @@ final class Boot
             $ownAudit = new PgAuditWriter($ownTx, $clock);
             $ownAuthorization = new Authorizer(new StoredPolicy(new PgPolicyStore($ownTx)), $ownAudit);
             $recovery = new ReportRecoveryPause(new PgRecoveryReports($hubPdo()));
+            $changes = new SensitiveChanges($hubPdo, $kernel->authorizer(), $kernel->audit(), $clock);
             /** @var \ArrayObject<string, Extension> $booted */
             $booted = new \ArrayObject();
             $entries = [];
             foreach ($providers as $name => [$class, $manifest]) {
-                $services = new ModuleServices($kernel, $clock, $hubPdo, $ownAuthorization, $ownAudit, $recovery, $hub->silos(), $placements, $platform,
+                $services = new ModuleServices($kernel, $clock, $hubPdo, $ownAuthorization, $ownAudit, $recovery, $changes, $hub->silos(), $placements, $platform,
                     $config->environment, $config->securityMode, $runtime['modules'][$name] ?? [], $booted);
                 $extension = $class::boot($services);
                 if ($extension::name() !== $name) {
@@ -91,7 +93,10 @@ final class Boot
             return new Registry($entries, Kernel::VERSION, Kernel::CONTRACTS_VERSION, false, $config->environment === 'production' ? ['security'] : []);
         }, $clock, $signals);
 
-        return new Application($kernel, $config);
+        $hubName = $runtime['database']['hub_connection'];
+        $hubConnections = new PgConnections($runtime['database']['connections']);
+
+        return new Application($kernel, $config, new SensitiveChanges(static fn (): \PDO => $hubConnections->get($hubName), $kernel->authorizer(), $kernel->audit(), $clock));
     }
 
     /**

@@ -131,6 +131,12 @@ final class Kernel
         return $this->resolver;
     }
 
+    /** Audit in the context's Silo stream, each record in its own transaction. */
+    public function audit(): AuditWriter
+    {
+        return $this->audit;
+    }
+
     public function authorizer(): Authorizer
     {
         return $this->authorizer;
