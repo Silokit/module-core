@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SiloKit\Core\Event;
 
 use SiloKit\Contracts\Error\SiloKitException;
+use SiloKit\Contracts\Event\BrokerPublisher;
 
 /**
  * Publishes one outbox. Delivery is at least once: consumers deduplicate by event_id.
@@ -15,7 +16,7 @@ final class OutboxRelay
 {
     public function __construct(
         private readonly OutboxStore $store,
-        private readonly Publisher $publisher,
+        private readonly BrokerPublisher $publisher,
         private readonly int $maxAttempts = 10,
         private readonly int $leaseSeconds = 60,
     ) {

@@ -25,6 +25,8 @@ use SiloKit\Core\Policy\Authorizer;
 use SiloKit\Core\Policy\StoredPolicy;
 use SiloKit\Core\Postgres\PgAuditWriter;
 use SiloKit\Core\Postgres\PgHub;
+use SiloKit\Core\Postgres\PgPersonDirectory;
+use SiloKit\Core\Postgres\PgPolicyInstallations;
 use SiloKit\Core\Postgres\PgPolicyStore;
 use SiloKit\Core\Postgres\PgRecoveryReports;
 use SiloKit\Core\Recovery\ReportRecoveryPause;
@@ -96,7 +98,11 @@ final class Boot
         $hubName = $runtime['database']['hub_connection'];
         $hubConnections = new PgConnections($runtime['database']['connections']);
 
-        return new Application($kernel, $config, new SensitiveChanges(static fn (): \PDO => $hubConnections->get($hubName), $kernel->authorizer(), $kernel->audit(), $clock));
+        $hubPdo = static fn (): \PDO => $hubConnections->get($hubName);
+        $changes = new SensitiveChanges($hubPdo, $kernel->authorizer(), $kernel->audit(), $clock);
+
+        return new Application($kernel, $config, $changes, new PgPersonDirectory($hubPdo, $kernel->resolver(), $kernel->authorizer(), $clock),
+            new PgPolicyInstallations($kernel->transactions(), $changes, $kernel->authorizer()));
     }
 
     /**

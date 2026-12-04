@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Adoption track T1.2 (D38), written but not yet run against PostgreSQL:** `Postgres\PgPersonDirectory`
+  (contracts `PersonDirectory`; hub migration 0008: display names, `silokit_auth_refs`, PERSONA
+  attributes, Hub idempotency records committed with their effect) and `Postgres\PgPolicyInstallations`
+  (contracts `PolicyInstallations`; silo migration 0005: installation records, a document reaches
+  `active` only through its approved `security_policy` change). `Application::$persons`, `::$policies`.
+  Core's `Event\Publisher` extends contracts `BrokerPublisher`. Integration tests
+  `PersonDirectoryPgTest`, `PolicyInstallationsPgTest` written, not yet run. Needs
+  module-core-contracts `3a3319e`.
 - Migrator: applications migrate in their own namespace (`app:<name>`), next to `module:<name>`.
 - **Sensitive changes (v12.1.1 §11.3–11.4):** `Change\SensitiveChanges`, the approval workflow and
   Core's `ApprovedChanges`. A proposal's after-state is the exact operation; the approval binds to its

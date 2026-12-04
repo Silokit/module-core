@@ -22,7 +22,7 @@ use SiloKit\Core\Event\Dispatcher;
 use SiloKit\Core\Event\OutboxRelay;
 use SiloKit\Core\Event\SiloOutboxWorker;
 use SiloKit\Contracts\Context\SiloContext;
-use SiloKit\Core\Event\Publisher;
+use SiloKit\Contracts\Event\BrokerPublisher;
 use SiloKit\Core\Lifecycle\FinancialPosition;
 use SiloKit\Core\Lifecycle\SiloLifecycle;
 use SiloKit\Core\Postgres\PgAuditLog;
@@ -134,7 +134,7 @@ final class Operations
         return $this->checkpointer()->checkpoint(Scope::hub(), new PgHubAuditLog($this->hubMaintenance()));
     }
 
-    public function hubRelay(Publisher $publisher): OutboxRelay
+    public function hubRelay(BrokerPublisher $publisher): OutboxRelay
     {
         return new OutboxRelay(PgOutboxStore::hub($this->connections->get($this->config['hub_connection'])), $publisher);
     }

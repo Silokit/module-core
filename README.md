@@ -132,6 +132,18 @@ The role in that DSN must be able to create databases and roles. In CI, `SILOKIT
 turns a missing database into a failure instead of a skip. The script streams the code into the
 container with `tar` because Docker Desktop on Linux only shares the home directory by default.
 
+## Written, not yet run against PostgreSQL (adoption track T1.2, D38)
+
+Code and integration tests exist; the tests have **not** run yet, so none of this is verified.
+
+| Component | What it is meant to guarantee |
+| --- | --- |
+| `Postgres\PgPersonDirectory`, hub migration 0008 | contracts `Identity\PersonDirectory` for framework integrations: PERSON lookup by exact auth_ref, creation, linking a second sign-in, PERSONAs in the context Silo. Service principals only, Policy on `person` / `persona`, audited in the Hub chain. One PERSON per auth_ref (primary key). Hub-scoped idempotency records commit in the same Hub transaction as the effect (rule idempotency.atomic-completion). Erasure refuses until the erasers exist |
+| `Postgres\PgPolicyInstallations`, silo migration 0005 | contracts `Policy\PolicyInstallations` (rule policy.install): a document becomes active only through its `security_policy` change, approved by someone other than the proposer for the document's digest; the active one is superseded in the same transaction; the database refuses edits and backward moves. A Silo's first document is still seeded by the operator's setup (a Silo with no Policy denies everything) |
+| `Event\Publisher` | Now extends contracts `Event\BrokerPublisher`; `OutboxRelay` and `Operations::hubRelay()` accept any broker publisher |
+
+Booted applications get the directory and installations as `Application::$persons` and `::$policies`.
+
 ## Not built yet
 
 The logic above is storage-independent and tested with in-memory doubles that live only in
@@ -142,9 +154,11 @@ The logic above is storage-independent and tested with in-memory doubles that li
 - Erasers for module-owned tables, and `person_data` / `record_set` tombstones.
 - Vault and object-lock adapters for production (file adapters exist for self-hosted installs), and a
   schedule that checkpoints every stream.
-- A broker `Publisher` for out-of-process consumers (in-process delivery exists).
-- Hub-scoped idempotency keys (the Silo store refuses them).
-- Recording idempotency completion atomically with the business effect.
+- A broker publisher for out-of-process consumers (in-process delivery exists; integrations implement
+  contracts `BrokerPublisher`, for example the Symfony bundle).
+- Recording idempotency completion atomically with the business effect **in Silo operations**
+  (`PgIdempotencyStore` still completes separately; the Hub directory's records are atomic).
+- PERSON erasure through the directory (rule identity.erasure).
 - The Live Agent (`src/Core/Agent/`).
 
 - Production `ArtifactSource` (registry download) and `ReleaseKeys` (key registry with rotation),
