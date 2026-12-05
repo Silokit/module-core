@@ -150,11 +150,13 @@ final class PgPolicyInstallations implements PolicyInstallations
         if ($row['status'] !== 'proposed') {
             throw new SiloKitException(ErrorCode::InvalidTransition, 'Only a proposed Policy document is rejected.');
         }
-        $this->tx->run($context, static fn (\PDO $pdo) => $pdo->prepare("UPDATE silokit_policy_documents SET status = 'rejected', closed_at = now()
-            WHERE policy_id = :id AND status = 'proposed'")->execute(['id' => $policyId->value]));
+        // The change first (it is a decision: APPROVE on the change), so a refusal leaves both records as
+        // they were; if the document's update then fails, a retry finds the change rejected and finishes.
         if ($this->changes->change($context, $changeId)['stage'] === 'proposed') {
             $this->changes->reject($context, $changeId, $reason);
         }
+        $this->tx->run($context, static fn (\PDO $pdo) => $pdo->prepare("UPDATE silokit_policy_documents SET status = 'rejected', closed_at = now()
+            WHERE policy_id = :id AND status = 'proposed'")->execute(['id' => $policyId->value]));
 
         return $this->installation($context, $policyId);
     }

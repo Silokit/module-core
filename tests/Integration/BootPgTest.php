@@ -65,8 +65,8 @@ final class BootPgTest extends PgTestCase
 
     private static function relative(string $from, string $to): string
     {
-        $a = explode('/', trim($from, '/'));
-        $b = explode('/', trim($to, '/'));
+        $a = explode('/', trim(str_replace('\\', '/', $from), '/')); // realpath() gives backslashes on Windows
+        $b = explode('/', trim(str_replace('\\', '/', $to), '/'));
         while ($a !== [] && $b !== [] && $a[0] === $b[0]) {
             array_shift($a);
             array_shift($b);

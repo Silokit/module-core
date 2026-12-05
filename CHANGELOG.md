@@ -2,6 +2,15 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **PostgreSQL tests run (5 Dec 2026, local PostgreSQL 18): all 45 pass**, including T1.2's
+  `PersonDirectoryPgTest` and `PolicyInstallationsPgTest` and the D49 change-type tests. Fixed on the
+  way: `PgPolicyInstallations::reject` rejected the document before its change, so a caller refused the
+  change (rejecting needs APPROVE on it) left a rejected document with a proposed change; the change is
+  now rejected first. Tests: replays compared in canonical JSON (jsonb reorders keys; JSON objects are
+  unordered), the Hub audit lookup reads `record -> 'resource' ->> 'id'`, Boot's test resolves package
+  paths on Windows, and the sensitive-change test honours `SILOKIT_CONTRACTS_DIR`. On Windows PHP 8.2.0
+  some runs exit 127 without a result; `--debug` runs complete (known, not a test failure).
+
 - **Change types are a lookup table (D49).** Hub migration 0007 now creates `silokit_change_types`
   (seeded with the five v12.1.1 types; only a migration adds a type; none is changed or removed) and
   `silokit_changes.type` references it instead of a CHECK. 0007 was edited once, before Core's first

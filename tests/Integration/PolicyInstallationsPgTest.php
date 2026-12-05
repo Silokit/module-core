@@ -7,6 +7,7 @@ namespace SiloKit\Core\Tests\Integration;
 use Opis\JsonSchema\Validator;
 use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Contracts\Error\ErrorCode;
+use SiloKit\Contracts\Json\CanonicalJson;
 use SiloKit\Contracts\Error\SiloKitException;
 use SiloKit\Contracts\Identifier\Id;
 use SiloKit\Contracts\Identifier\IdType;
@@ -34,6 +35,7 @@ final class PolicyInstallationsPgTest extends PgTestCase
         ['rule_id' => 'admin', 'effect' => 'ALLOW', 'roles' => ['admin'], 'actions' => ['PROPOSE', 'ACTIVATE', 'REJECT', 'READ'], 'resource_types' => ['policy']],
         ['rule_id' => 'admin-change', 'effect' => 'ALLOW', 'roles' => ['admin'], 'actions' => ['PROPOSE', 'VALIDATE', 'EXECUTE'], 'resource_types' => ['change']],
         ['rule_id' => 'approver', 'effect' => 'ALLOW', 'roles' => ['approver'], 'actions' => ['APPROVE', 'VALIDATE'], 'resource_types' => ['change']],
+        ['rule_id' => 'approver-policy', 'effect' => 'ALLOW', 'roles' => ['approver'], 'actions' => ['REJECT', 'READ'], 'resource_types' => ['policy']],
     ];
     private const BUYER_READS_ORDERS = ['rule_id' => 'buyer', 'effect' => 'ALLOW', 'roles' => ['buyer'], 'actions' => ['READ'], 'resource_types' => ['order']];
 
@@ -79,7 +81,8 @@ final class PolicyInstallationsPgTest extends PgTestCase
         $proposed = $this->installations->propose($this->operator, '1.1.0', [...self::ADMIN_RULES, self::BUYER_READS_ORDERS], 'Buyers read their orders.', $key);
         self::valid($proposed);
         self::assertSame('proposed', $proposed['status']);
-        self::assertSame($proposed, $this->installations->propose($this->operator, '1.1.0', [...self::ADMIN_RULES, self::BUYER_READS_ORDERS], 'Buyers read their orders.', $key));
+        // JSON objects are unordered and jsonb reorders keys: a replay has the same members, in canonical order.
+        self::assertSame(CanonicalJson::encode($proposed), CanonicalJson::encode($this->installations->propose($this->operator, '1.1.0', [...self::ADMIN_RULES, self::BUYER_READS_ORDERS], 'Buyers read their orders.', $key)));
         $id = Id::of(IdType::Policy, $proposed['policy_id']);
         $changeId = Id::of(IdType::Change, $proposed['change_id']);
 
@@ -107,7 +110,13 @@ final class PolicyInstallationsPgTest extends PgTestCase
     public function testARejectedDocumentNeverActivatesAndAMalformedOneIsNeverProposed(): void
     {
         $proposed = $this->installations->propose($this->operator, '9.0.0', self::ADMIN_RULES, 'Try.', IdempotencyKey::of('reject-me-' . bin2hex(random_bytes(8))));
-        $rejected = $this->installations->reject($this->operator, Id::of(IdType::Policy, $proposed['policy_id']), 'Not needed.');
+        $policyId = Id::of(IdType::Policy, $proposed['policy_id']);
+        $changeId = Id::of(IdType::Change, $proposed['change_id']);
+        // Rejecting decides the change (APPROVE on it): the operator may not, and a refusal changes nothing.
+        $this->expectCode(ErrorCode::PolicyDenied, fn () => $this->installations->reject($this->operator, $policyId, 'Not needed.'));
+        self::assertSame('proposed', $this->installations->installation($this->operator, $policyId)['status']);
+        self::assertSame('proposed', $this->changes->change($this->operator, $changeId)['stage']);
+        $rejected = $this->installations->reject($this->approver, $policyId, 'Not needed.');
         self::valid($rejected);
         self::assertSame('rejected', $rejected['status']);
         self::assertSame('rejected', $this->changes->change($this->operator, Id::of(IdType::Change, $proposed['change_id']))['stage']);

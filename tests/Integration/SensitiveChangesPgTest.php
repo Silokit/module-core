@@ -53,7 +53,7 @@ final class SensitiveChangesPgTest extends PgTestCase
     private static function valid(array $doc): void
     {
         $v = new Validator();
-        $v->resolver()->registerPrefix('https://silokit.local/contracts/', \dirname(__DIR__, 2) . '/.contracts/');
+        $v->resolver()->registerPrefix('https://silokit.local/contracts/', rtrim(getenv('SILOKIT_CONTRACTS_DIR') ?: \dirname(__DIR__, 2) . '/.contracts', '/') . '/');
         $result = $v->validate(json_decode((string) json_encode($doc)), 'https://silokit.local/contracts/schemas/deployment/change.schema.json');
         self::assertTrue($result->isValid(), json_encode($doc));
     }

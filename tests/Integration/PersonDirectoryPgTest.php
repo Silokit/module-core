@@ -12,6 +12,7 @@ use SiloKit\Contracts\Context\SecurityContext;
 use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Contracts\Context\SiloResolver;
 use SiloKit\Contracts\Error\ErrorCode;
+use SiloKit\Contracts\Json\CanonicalJson;
 use SiloKit\Contracts\Error\SiloKitException;
 use SiloKit\Contracts\Identifier\Id;
 use SiloKit\Contracts\Identifier\IdType;
@@ -98,10 +99,11 @@ final class PersonDirectoryPgTest extends PgTestCase
         self::valid('identity/person', $person);
         self::assertSame([$ref->toContract()], $person['auth_refs']);
 
-        self::assertSame($person, $this->directory->create($this->request(), 'Thandi', $ref, $key), 'a retry replays the first result');
+        // JSON objects are unordered and jsonb reorders keys: a replay has the same members, in canonical order.
+        self::assertSame(CanonicalJson::encode($person), CanonicalJson::encode($this->directory->create($this->request(), 'Thandi', $ref, $key)), 'a retry replays the first result');
         self::assertSame($person, $this->directory->findByAuthRef($this->request(), $ref));
         self::assertSame(1, $this->rows('silokit_auth_refs', 'person_id', $person['person_id']));
-        self::assertSame(1, $this->rows('silokit_hub_audit_records', 'resource_id', $person['person_id']), 'audited in the Hub chain, once');
+        self::assertSame(1, $this->rows('silokit_hub_audit_records', "record -> 'resource' ->> 'id'", $person['person_id']), 'audited in the Hub chain, once');
 
         $this->expectCode(ErrorCode::IdempotencyConflict, fn () => $this->directory->create($this->request(), 'Someone else', $ref, $key));
         $this->expectCode(ErrorCode::ValidationFailed,
