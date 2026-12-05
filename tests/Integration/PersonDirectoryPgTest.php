@@ -162,6 +162,46 @@ final class PersonDirectoryPgTest extends PgTestCase
         self::assertSame(0, $this->rows('silokit_auth_refs', 'subject', $ref->subject));
     }
 
+    /** Rule localization.preference (D50 L2): set and cleared through the directory, canonical, audited without the value. */
+    public function testAPreferredLocaleIsSetAndClearedThroughTheDirectory(): void
+    {
+        $ref = AuthRef::application('shop', 'l-' . bin2hex(random_bytes(4)));
+        $person = $this->directory->create($this->request(), 'Thandi', $ref, self::key($ref));
+        self::assertNull($person['preferred_locale'], 'none until chosen');
+        $id = Id::of(IdType::Person, $person['person_id']);
+
+        $set = $this->directory->setPreferredLocale($this->request(), $id, 'zu-ZA', self::key($ref, 'locale-zu'));
+        self::valid('identity/person', $set);
+        self::assertSame('zu-ZA', $set['preferred_locale']);
+        self::assertSame(CanonicalJson::encode($set), CanonicalJson::encode($this->directory->setPreferredLocale($this->request(), $id, 'zu-ZA', self::key($ref, 'locale-zu'))),
+            'a retry replays');
+        $this->expectCode(ErrorCode::IdempotencyConflict, fn () => $this->directory->setPreferredLocale($this->request(), $id, 'af-ZA', self::key($ref, 'locale-zu')));
+        self::assertSame('zu-ZA', $this->directory->findByAuthRef($this->request(), $ref)['preferred_locale']);
+        $this->as(self::service(self::OTHER));
+        self::assertSame('zu-ZA', $this->directory->findByAuthRef($this->request(), $ref)['preferred_locale'], 'one preference, whichever Silo');
+        $this->as(self::service(self::SHOP));
+
+        $this->expectCode(ErrorCode::ValidationFailed, fn () => $this->directory->setPreferredLocale($this->request(), $id, 'ZU-za', self::key($ref, 'locale-bad')), 'canonical only');
+        $this->expectCode(ErrorCode::ValidationFailed, fn () => $this->directory->setPreferredLocale($this->request(), $id, 'en-US-x-private', self::key($ref, 'locale-bad2')));
+        self::assertNull($this->directory->setPreferredLocale($this->request(), $id, null, self::key($ref, 'locale-clear'))['preferred_locale'], 'cleared');
+
+        $audit = $this->hub->prepare("SELECT record::text FROM silokit_hub_audit_records WHERE record -> 'resource' ->> 'id' = :id AND record ->> 'action' = 'UPDATE' ORDER BY sequence");
+        $audit->execute(['id' => $id->value]);
+        $records = $audit->fetchAll(\PDO::FETCH_COLUMN);
+        self::assertCount(2, $records, 'set and clear, each audited once');
+        self::assertStringNotContainsString('zu-ZA', implode("\n", $records), 'the audit chain holds whether it is set, not the locale');
+
+        $this->as(PgTestCase::context(self::SHOP, ['buyer']));
+        $this->expectCode(ErrorCode::PolicyDenied, fn () => $this->directory->setPreferredLocale($this->request(), $id, 'en-ZA', self::key($ref, 'locale-user')), 'never the user directly');
+
+        try {
+            $this->hub->exec("UPDATE silokit_persons SET preferred_locale = 'EN-za' WHERE person_id = '{$id->value}'");
+            self::fail('the database accepted a non-canonical locale');
+        } catch (\PDOException $e) {
+            self::assertStringContainsString('preferred_locale', $e->getMessage());
+        }
+    }
+
     public function testErasureIsRefusedUntilBuilt(): void
     {
         $ref = AuthRef::application('shop', 'e-' . bin2hex(random_bytes(4)));

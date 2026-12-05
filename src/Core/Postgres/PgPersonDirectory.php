@@ -18,6 +18,7 @@ use SiloKit\Contracts\Idempotency\RequestFingerprint;
 use SiloKit\Contracts\Idempotency\Scope;
 use SiloKit\Contracts\Identity\AuthRef;
 use SiloKit\Contracts\Identity\PersonDirectory;
+use SiloKit\Contracts\Localization\LocaleRules;
 use SiloKit\Contracts\Policy\Authorization;
 use SiloKit\Contracts\Policy\PolicyRequest;
 use SiloKit\Contracts\Time\Clock;
@@ -151,11 +152,35 @@ final class PgPersonDirectory implements PersonDirectory
         return $this->personaRows($this->pdo(), 'person_id = :person AND silo_id = :silo', ['person' => $personId->value, 'silo' => $context->siloId->value]);
     }
 
+    public function setPreferredLocale(AuthenticatedRequest $caller, Id $personId, ?string $locale, IdempotencyKey $key): array
+    {
+        self::expect($personId, IdType::Person);
+        if ($locale !== null && LocaleRules::canonical($locale) !== $locale) {
+            throw ContractViolation::validation('A preferred locale is stored canonical (language[-Script][-REGION]).');
+        }
+        $context = $this->service($caller, 'UPDATE', 'person', $personId->value, ['field' => 'preferred_locale'], sensitive: true);
+
+        return $this->idempotent($context, 'setPreferredLocale', $key, ['person_id' => $personId->value], ['preferred_locale' => $locale],
+            function (\PDO $pdo) use ($context, $personId, $locale): array {
+                $status = $this->lockPerson($pdo, $personId->value);
+                if ($status !== 'active') {
+                    throw new SiloKitException(ErrorCode::InvalidTransition, "A {$status} PERSON's preferences are not changed.");
+                }
+                $pdo->prepare('UPDATE silokit_persons SET preferred_locale = :locale, updated_at = now() WHERE person_id = :id')
+                    ->execute(['locale' => $locale, 'id' => $personId->value]);
+                // Whether it is set, not which: personal data stays out of the audit chain.
+                $this->hubAudit($pdo, $context, 'UPDATE', 'person', $personId->value, null, ['preferred_locale' => $locale === null ? 'cleared' : 'set']);
+
+                return $this->person($pdo, $personId->value);
+            });
+    }
+
     public function orderErasure(AuthenticatedRequest $caller, Id $personId, string $retentionPlanRef, string $reason, IdempotencyKey $key): array
     {
         self::expect($personId, IdType::Person);
         $this->service($caller, 'ERASE', 'person', $personId->value, [], sensitive: true);
 
+        // When built, erasure clears display_name and preferred_locale with the rest (rule localization.preference).
         throw new SiloKitException(ErrorCode::InternalError, 'PERSON erasure is not built yet.');
     }
 
@@ -253,7 +278,7 @@ final class PgPersonDirectory implements PersonDirectory
     /** @return array<string, mixed>|null contracts identity/person */
     private function person(\PDO $pdo, string $personId): ?array
     {
-        $q = $pdo->prepare('SELECT person_id, status, display_name, created_at, updated_at FROM silokit_persons WHERE person_id = :id');
+        $q = $pdo->prepare('SELECT person_id, status, display_name, preferred_locale, created_at, updated_at FROM silokit_persons WHERE person_id = :id');
         $q->execute(['id' => $personId]);
         $row = $q->fetch(\PDO::FETCH_ASSOC);
         if ($row === false) {
@@ -267,6 +292,7 @@ final class PgPersonDirectory implements PersonDirectory
             'status' => $row['status'],
             'display_name' => $row['display_name'],
             'auth_refs' => $refs->fetchAll(\PDO::FETCH_ASSOC),
+            'preferred_locale' => $row['preferred_locale'],
             'created_at' => self::ts($row['created_at']),
             'updated_at' => self::ts($row['updated_at']),
         ];

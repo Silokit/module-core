@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **A PERSON's preferred locale (D50 L2, rule localization.preference).** Hub migration 0010 adds
+  `silokit_persons.preferred_locale` (canonical tag, checked in the database). `PgPersonDirectory::
+  setPreferredLocale` sets or clears it on the person's behalf: Policy UPDATE on person, idempotent, Hub Audit
+  recording only whether it is set. The PERSON document carries `preferred_locale` (identity 1.0.0-rc.3).
+  Erasure will clear it when erasure is built. `PersonDirectoryPgTest` covers it and passes on PostgreSQL 18.
+  Contracts pinned at `860f52d`; needs module-core-contracts `5bfef2b`.
+
 - **PostgreSQL tests run (5 Dec 2026, local PostgreSQL 18): all 45 pass**, including T1.2's
   `PersonDirectoryPgTest` and `PolicyInstallationsPgTest` and the D49 change-type tests. Fixed on the
   way: `PgPolicyInstallations::reject` rejected the document before its change, so a caller refused the
