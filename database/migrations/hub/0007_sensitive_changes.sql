@@ -2,10 +2,36 @@
 -- rule change.digest): production deployments, DNS, database migrations, payment configuration and
 -- security policy, approved for exactly the proposal they were approved on. In the Hub, so approvals
 -- survive a Silo restore. Never deleted. Migrations only add.
+--
+-- Change types are rows of a lookup table, not a CHECK, so a type the contracts add is one INSERT in a
+-- later migration (D49; this file was changed once, before Core's first release, to make it so). Only a
+-- migration, run as the table's owner, adds a type; no type is ever changed or removed.
+CREATE TABLE silokit_change_types (
+    type text PRIMARY KEY CHECK (type ~ '^[a-z][a-z0-9_]{1,63}$')
+);
+CREATE FUNCTION silokit_change_types_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'change types are never changed or removed' USING ERRCODE = 'check_violation';
+    END IF;
+    IF NOT pg_has_role(current_user, (SELECT relowner FROM pg_class WHERE oid = TG_RELID), 'MEMBER') THEN
+        RAISE EXCEPTION 'only a migration adds a change type' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER silokit_change_types_guard BEFORE INSERT OR UPDATE OR DELETE ON silokit_change_types
+    FOR EACH ROW EXECUTE FUNCTION silokit_change_types_guard();
+CREATE FUNCTION silokit_change_types_no_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'change types are never truncated' USING ERRCODE = 'check_violation';
+END $$;
+CREATE TRIGGER silokit_change_types_no_truncate BEFORE TRUNCATE ON silokit_change_types FOR EACH STATEMENT EXECUTE FUNCTION silokit_change_types_no_truncate();
+INSERT INTO silokit_change_types (type) VALUES ('production_deployment'), ('dns'), ('database_migration'), ('payment_configuration'), ('security_policy');
+
 CREATE TABLE silokit_changes (
     change_id            text        PRIMARY KEY CHECK (change_id ~ '^chg_[0-9A-HJKMNP-TV-Z]{26}$'),
     silo_id              text        NULL CHECK (silo_id ~ '^SILO-[A-Z0-9]+(-[A-Z0-9]+)*$'),
-    type                 text        NOT NULL CHECK (type IN ('production_deployment', 'dns', 'database_migration', 'payment_configuration', 'security_policy')),
+    type                 text        NOT NULL REFERENCES silokit_change_types (type),
     stage                text        NOT NULL CHECK (stage IN ('detected', 'explained', 'proposed', 'authorized', 'rejected', 'executing', 'verifying', 'audited', 'failed', 'rolled_back')),
     proposed_by          text        NOT NULL CHECK (btrim(proposed_by) <> ''),
     before_state         jsonb       NOT NULL CHECK (jsonb_typeof(before_state) = 'object'),

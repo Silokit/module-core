@@ -148,4 +148,32 @@ final class SensitiveChangesPgTest extends PgTestCase
         self::assertStringContainsString('not a contract transition', $refused("UPDATE silokit_changes SET stage = 'executing' WHERE change_id = '{$id}'"));
         self::assertStringContainsString('permission denied', $refused("DELETE FROM silokit_changes WHERE change_id = '{$id}'"));
     }
+
+    public function testChangeTypesAreALookupTableOnlyMigrationsGrow(): void
+    {
+        $change = $this->changes->propose($this->agent, ['type' => 'configuration', 'proposed_after_state' => ['key' => 'shop.codes.daily_cap', 'silo_id' => self::SHOP, 'value' => 50],
+            'rollback_strategy' => 'Roll the setting back.'], ['value' => 10]);
+        self::assertSame('configuration', $change['type'], 'added by migration 0009');
+        self::valid($change);
+
+        $hub = self::appConnections()->get('hub');
+        $refused = static function (string $sql) use ($hub): string {
+            try {
+                $hub->exec($sql);
+            } catch (\PDOException $e) {
+                return $e->getMessage();
+            }
+            self::fail("the database accepted: {$sql}");
+        };
+        self::assertStringContainsString('only a migration adds a change type', $refused("INSERT INTO silokit_change_types (type) VALUES ('anything_goes')"));
+        self::assertStringContainsString('never changed or removed', $refused("UPDATE silokit_change_types SET type = 'dns2' WHERE type = 'dns'"));
+        self::assertStringContainsString('permission denied', $refused("DELETE FROM silokit_change_types WHERE type = 'dns'"));
+        self::assertStringContainsString('silokit_changes_type_fkey', $refused("INSERT INTO silokit_changes (change_id, silo_id, type, stage, proposed_by, before_state,
+            proposed_after_state, proposal_digest, rollback_strategy) VALUES ('chg_01JFVR8Z000000000000000001', '" . self::SHOP . "', 'anything_goes', 'proposed', 'x', '{}', '{\"a\": 1}',
+            'sha256:" . str_repeat('0', 64) . "', 'r')"));
+        $types = $hub->query('SELECT type FROM silokit_change_types ORDER BY type')->fetchAll(\PDO::FETCH_COLUMN);
+        $expected = SensitiveChanges::TYPES;
+        sort($expected);
+        self::assertSame($expected, $types);
+    }
 }

@@ -2,6 +2,17 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Change types are a lookup table (D49).** Hub migration 0007 now creates `silokit_change_types`
+  (seeded with the five v12.1.1 types; only a migration adds a type; none is changed or removed) and
+  `silokit_changes.type` references it instead of a CHECK. 0007 was edited once, before Core's first
+  release (D49): a database that already applied the old 0007 fails the Migrator's checksum and must be
+  recreated. Hub migration 0009 adds `configuration` (contracts deployment 0.3.0, D48 G6), so
+  module-configuration's sensitive settings can be approved. `SensitiveChanges::TYPES` gains it.
+  `ChangeTypesConformanceTest` keeps the code, the contracts and the migrations' rows in step;
+  `SensitiveChangesPgTest` gains the lookup table's refusals (written, not yet run against PostgreSQL).
+  Contracts pinned at `dade312`.
+- Tests: read the contracts checkout's commit portably, so conformance also runs on Windows.
+
 - **Adoption track T1.2 (D38), written but not yet run against PostgreSQL:** `Postgres\PgPersonDirectory`
   (contracts `PersonDirectory`; hub migration 0008: display names, `silokit_auth_refs`, PERSONA
   attributes, Hub idempotency records committed with their effect) and `Postgres\PgPolicyInstallations`

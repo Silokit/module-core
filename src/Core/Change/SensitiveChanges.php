@@ -34,7 +34,7 @@ use SiloKit\Contracts\Time\Clock;
  */
 final class SensitiveChanges implements ApprovedChanges
 {
-    public const TYPES = ['production_deployment', 'dns', 'database_migration', 'payment_configuration', 'security_policy'];
+    public const TYPES = ['production_deployment', 'dns', 'database_migration', 'payment_configuration', 'security_policy', 'configuration'];
     private const LIVE = ['authorized', 'executing'];
 
     public function __construct(
