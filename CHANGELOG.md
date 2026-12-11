@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Hub units of work for modules (D52 A4).** `ModuleServices` implements `HubServices::hubWork()`:
+  `PgHubWork`, one transaction on the Hub's application connection with the Hub audit stream (its chain
+  locked for the transaction) and the Hub outbox (Hub-scoped events only), retried on serialization
+  failures. `Operations::migrateHubModule()` runs a module's Hub migrations in its own namespace, add-only.
+  `HubWorkPgTest` passes on PostgreSQL 16 (11 Dec 2026), and so does the whole integration suite (49).
+  Needs module-core-contracts `79073e5`. module-auth is the first user.
+
 - **A PERSON's preferred locale (D50 L2, rule localization.preference).** Hub migration 0010 adds
   `silokit_persons.preferred_locale` (canonical tag, checked in the database). `PgPersonDirectory::
   setPreferredLocale` sets or clears it on the person's behalf: Policy UPDATE on person, idempotent, Hub Audit

@@ -101,6 +101,17 @@ final class Operations
         return (new Migrator())->migrate($this->maintenance->connectionFor($placementRef), $directory, "module:{$module}");
     }
 
+    /**
+     * A module's Hub migrations, in its own namespace, after Core's (D52 A4: module-auth). The same
+     * add-only rules as every migration.
+     *
+     * @return list<string> migrations applied
+     */
+    public function migrateHubModule(string $module, string $directory): array
+    {
+        return (new Migrator())->migrate($this->hubMaintenance(), $directory, "module:{$module}");
+    }
+
     public function lifecycle(?FinancialPosition $finances = null): SiloLifecycle
     {
         $hub = $this->hubMaintenance();

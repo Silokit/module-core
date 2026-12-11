@@ -11,7 +11,8 @@ use SiloKit\Contracts\Database\SiloWork;
 use SiloKit\Contracts\Error\ErrorCode;
 use SiloKit\Contracts\Error\SiloKitException;
 use SiloKit\Contracts\Identifier\SiloId;
-use SiloKit\Contracts\Module\Services;
+use SiloKit\Contracts\Database\HubWork;
+use SiloKit\Contracts\Module\HubServices;
 use SiloKit\Contracts\Policy\Authorization;
 use SiloKit\Contracts\Recovery\RecoveryPause;
 use SiloKit\Contracts\Security\FreezeCheck;
@@ -20,6 +21,7 @@ use SiloKit\Contracts\Security\SecurityExtension;
 use SiloKit\Contracts\Security\SecuritySignals;
 use SiloKit\Contracts\Time\Clock;
 use SiloKit\Core\Kernel;
+use SiloKit\Core\Postgres\PgHubWork;
 use SiloKit\Core\Silo\Placements;
 use SiloKit\Core\Silo\SiloRegistry;
 
@@ -28,8 +30,10 @@ use SiloKit\Core\Silo\SiloRegistry;
  * module once it has booted; without it, freeze checks fail closed and signals allow (the Registry
  * refuses to boot without security where it is mandatory).
  */
-final class ModuleServices implements Services
+final class ModuleServices implements HubServices
 {
+    private ?HubWork $hubWork = null;
+
     /** @param array<string, mixed> $config @param \ArrayObject<string, \SiloKit\Contracts\Module\Extension> $booted */
     public function __construct(
         private readonly Kernel $kernel,
@@ -77,6 +81,12 @@ final class ModuleServices implements Services
     public function hub(): \PDO
     {
         return ($this->hub)();
+    }
+
+    /** One per module, on the Hub's application connection (D52 A4). */
+    public function hubWork(): HubWork
+    {
+        return $this->hubWork ??= new PgHubWork($this->hub, $this->clock);
     }
 
     public function freezes(): FreezeCheck
