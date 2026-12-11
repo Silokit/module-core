@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **`PgSiloWork::runIdempotent()` (D55, amendment v12.1.22; rule idempotency.atomic-completion).** The record in
+  `silokit_idempotency_records` is inserted first, as `completed` with 90 days' retention, in the unit's own
+  transaction; the work runs only for a new key and its result is stored with its effect. A completed key
+  replays its stored result (the first call returns it read back the same way, so key order and empty objects
+  match); a changed request is `IDEMPOTENCY_CONFLICT`; a failure rolls the claim back. PostgreSQL-tested,
+  including a second process with the same key that waits and replays, or runs when the first rolls back.
+  Core's own `IdempotentExecutor` is unchanged (D55 I8).
+
 - **`PgPersonDirectory::get()`** (operation getPerson): the PERSON by id, under Policy READ on person as
   a service principal. PostgreSQL-tested.
 

@@ -10,6 +10,10 @@ use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Contracts\Database\SiloWork;
 use SiloKit\Contracts\Database\WorkTransaction;
 use SiloKit\Contracts\Event\Outbox;
+use SiloKit\Contracts\Idempotency\IdempotencyKey;
+use SiloKit\Contracts\Idempotency\IdempotencyRule;
+use SiloKit\Contracts\Idempotency\IdempotencyStatus;
+use SiloKit\Contracts\Idempotency\RequestFingerprint;
 use SiloKit\Contracts\Policy\Authorization;
 use SiloKit\Contracts\Policy\Effect;
 use SiloKit\Contracts\Policy\PolicyDecision;
@@ -110,6 +114,75 @@ final class PgSiloWork implements SiloWork, Authorization
         } finally {
             $this->flushDenials();
         }
+    }
+
+    /**
+     * The record goes in first, as `completed` with an empty result: nobody else can see it before the commit,
+     * and a concurrent duplicate's insert waits on its primary key until this transaction ends. Committed, the
+     * duplicate replays it; rolled back (the work threw), the duplicate's claim goes through and it runs.
+     */
+    public function runIdempotent(SiloContext $context, string $operation, IdempotencyKey $key, array|\stdClass $request, callable $work): array
+    {
+        if ($operation === '' || \strlen($operation) > 200) {
+            throw new \InvalidArgumentException('An idempotent operation needs a name of at most 200 characters.');
+        }
+        $requestHash = RequestFingerprint::of($operation, new \stdClass(), $request);
+        $ids = [
+            'scope' => 'silo:' . $context->siloId->value,
+            'principal' => $context->principal->id()->value,
+            'operation' => $operation,
+            'key' => $key->hash(),
+        ];
+
+        return $this->run($context, function (WorkTransaction $tx) use ($context, $ids, $requestHash, $work): array {
+            $pdo = $tx->connection();
+            $claim = $pdo->prepare("INSERT INTO silokit_idempotency_records
+                    (silo_id, scope_key, principal_id, operation, key_hash, request_hash, status, result, completed_at, retain_until)
+                VALUES (:silo, :scope, :principal, :operation, :key, :request, 'completed', '{}'::jsonb, now(), now() + interval '90 days')
+                ON CONFLICT DO NOTHING");
+            $claim->execute($ids + ['silo' => $context->siloId->value, 'request' => $requestHash]);
+            if ($claim->rowCount() !== 1) {
+                $q = $pdo->prepare('SELECT status, request_hash, result::text FROM silokit_idempotency_records
+                    WHERE scope_key = :scope AND principal_id = :principal AND operation = :operation AND key_hash = :key');
+                $q->execute($ids);
+                [$status, $storedHash, $stored] = $q->fetch(\PDO::FETCH_NUM);
+                IdempotencyRule::atomicAttempt(IdempotencyStatus::from($status), $storedHash, $requestHash, true); // conflict, or a record not this form's
+
+                return self::decoded((string) $stored);
+            }
+            $result = $work($tx);
+            if (!\is_array($result)) {
+                throw new \LogicException('Idempotent work returns its result as an array (a JSON document).');
+            }
+            $store = $pdo->prepare('UPDATE silokit_idempotency_records SET result = :result::jsonb
+                WHERE scope_key = :scope AND principal_id = :principal AND operation = :operation AND key_hash = :key
+                RETURNING result::text');
+            $store->execute($ids + ['result' => json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)]);
+
+            return self::decoded((string) $store->fetchColumn()); // as stored (jsonb orders keys), so as every replay
+        });
+    }
+
+    /**
+     * A stored result as every call returns it: JSON objects as arrays (in jsonb's key order), except empty ones, which stay \stdClass
+     * so that they encode as {} again.
+     *
+     * @return array<mixed>
+     */
+    private static function decoded(string $json): array
+    {
+        $plain = static function (mixed $v) use (&$plain): mixed {
+            if ($v instanceof \stdClass) {
+                $a = get_object_vars($v);
+
+                return $a === [] ? $v : array_map($plain, $a);
+            }
+
+            return \is_array($v) ? array_map($plain, $v) : $v;
+        };
+        $value = $plain(json_decode($json, false, flags: JSON_THROW_ON_ERROR));
+
+        return $value instanceof \stdClass ? [] : $value;
     }
 
     /** The Silo's active policy, read through this transaction's connection. */
