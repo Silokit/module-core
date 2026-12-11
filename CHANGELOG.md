@@ -2,6 +2,9 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **`PgPersonDirectory::get()`** (operation getPerson): the PERSON by id, under Policy READ on person as
+  a service principal. PostgreSQL-tested.
+
 - **Application tables (D53, amendment v12.1.20; rules application.*).**
   - `silokit.yaml` accepts optional `application.id` and `application.migrations` (`AppConfig::$applicationId`,
     `$migrations`). An id SiloKit or a module owns is refused.

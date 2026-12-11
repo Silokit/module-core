@@ -65,6 +65,14 @@ final class PgPersonDirectory implements PersonDirectory
         return $this->person($this->pdo(), (string) $personId) ?? throw new SiloKitException(ErrorCode::ResourceNotFound, 'No such PERSON.');
     }
 
+    public function get(AuthenticatedRequest $caller, Id $personId): array
+    {
+        self::expect($personId, IdType::Person);
+        $this->service($caller, 'READ', 'person', $personId->value, []);
+
+        return $this->person($this->pdo(), $personId->value) ?? throw new SiloKitException(ErrorCode::ResourceNotFound, 'No such PERSON.');
+    }
+
     public function create(AuthenticatedRequest $caller, string $displayName, AuthRef $ref, IdempotencyKey $key): array
     {
         if (preg_match('/^.{1,200}$/Dsu', $displayName) !== 1) {

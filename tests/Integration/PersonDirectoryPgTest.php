@@ -102,6 +102,8 @@ final class PersonDirectoryPgTest extends PgTestCase
         // JSON objects are unordered and jsonb reorders keys: a replay has the same members, in canonical order.
         self::assertSame(CanonicalJson::encode($person), CanonicalJson::encode($this->directory->create($this->request(), 'Thandi', $ref, $key)), 'a retry replays the first result');
         self::assertSame($person, $this->directory->findByAuthRef($this->request(), $ref));
+        self::assertSame($person, $this->directory->get($this->request(), Id::of(IdType::Person, $person['person_id'])), 'getPerson');
+        $this->expectCode(ErrorCode::ResourceNotFound, fn () => $this->directory->get($this->request(), Id::generate(IdType::Person)));
         self::assertSame(1, $this->rows('silokit_auth_refs', 'person_id', $person['person_id']));
         self::assertSame(1, $this->rows('silokit_hub_audit_records', "record -> 'resource' ->> 'id'", $person['person_id']), 'audited in the Hub chain, once');
 
@@ -156,6 +158,7 @@ final class PersonDirectoryPgTest extends PgTestCase
         $this->as(PgTestCase::context(self::SHOP, ['buyer']));
         $this->expectCode(ErrorCode::PolicyDenied, fn () => $this->directory->create($this->request(), 'Me', $ref, self::key($ref)), 'never the user');
         $this->expectCode(ErrorCode::PolicyDenied, fn () => $this->directory->findByAuthRef($this->request(), $ref));
+        $this->expectCode(ErrorCode::PolicyDenied, fn () => $this->directory->get($this->request(), Id::generate(IdType::Person)));
 
         $this->as(self::service(self::SHOP, Id::generate(IdType::ServicePrincipal)));
         $this->expectCode(ErrorCode::PolicyDenied, fn () => $this->directory->create($this->request(), 'Me', $ref, self::key($ref)), 'deny by default');
