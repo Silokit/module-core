@@ -2,6 +2,20 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Application tables (D53, amendment v12.1.20; rules application.*).**
+  - `silokit.yaml` accepts optional `application.id` and `application.migrations` (`AppConfig::$applicationId`,
+    `$migrations`). An id SiloKit or a module owns is refused.
+  - `Operations::migrateApplication($placementRef, $config, $projectDir)` runs the application's migrations in
+    namespace `app:<id>`, on Silo databases only. The migrator adds the application rules to the additive ones:
+    - nothing outside the `<id>_` prefix, and no grants, schemas, extensions or roles;
+    - every application table has `silo_id` and Core's isolation.
+    Otherwise the migration is rolled back.
+  - Silo migration `0006` adds `silokit_append_only(table)`.
+  - `Application::work()` hands the application Core's `SiloWork`.
+  - `ApplicationTablesPgTest` passes on PostgreSQL 16 (11 Dec 2026), and so does the whole integration suite
+    (53), including framework-integration §7 points 6–8.
+  - Contracts pinned at `63f3711`; needs module-core-contracts `dedd4bf`.
+
 - **`ModuleServices::persons()` and `extension()`** (module-core-contracts `HubServices`): the Hub
   `PgPersonDirectory`, and the extension of a module booted before the caller. Needs module-core-contracts `8aae88a`. Contracts pin moved to
   `29483fd` (authentication 0.1.0); the conformance suite passes there, and so do the 49 integration tests

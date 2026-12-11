@@ -42,7 +42,7 @@ final class MigratorTest extends TestCase
 
     public function testNamespacesAreModulesOrApplications(): void
     {
-        foreach (['module:Ecommerce', 'app:', 'core:x', 'module:a', 'app:my_app', 'app:x/../y'] as $bad) {
+        foreach (['module:Ecommerce', 'app:', 'core:x', 'module:a', 'app:My_app', 'app:x/../y'] as $bad) {
             try {
                 (new Migrator())->migrate($this->createStub(\PDO::class), __DIR__, $bad);
                 self::fail("accepted namespace {$bad}");
@@ -50,5 +50,11 @@ final class MigratorTest extends TestCase
                 self::assertStringContainsString("'app:<name>'", $e->getMessage());
             }
         }
+    }
+
+    public function testApplicationIdsAreCheckedBeforeAnythingRuns(): void
+    {
+        $this->expectException(\SiloKit\Contracts\Error\ContractViolation::class);
+        (new Migrator())->migrate($this->createStub(\PDO::class), __DIR__, 'app:silokit'); // SiloKit's own prefix
     }
 }

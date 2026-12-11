@@ -12,7 +12,7 @@ final class AppConfigConformanceTest extends ContractsTestCase
     public function testEverySilokitConfigFixtureIsAcceptedOrRejectedAsTheContractSays(): void
     {
         $entries = array_filter(self::yaml('fixtures/index.yaml')['fixtures'], static fn (array $e): bool => $e['schema'] === 'schemas/module/silokit-config.schema.json');
-        self::assertCount(3, $entries);
+        self::assertCount(9, $entries); // D53 added application id and migrations
         foreach ($entries as $entry) {
             try {
                 AppConfig::fromArray(self::json('fixtures/' . $entry['file']));
@@ -33,6 +33,8 @@ final class AppConfigConformanceTest extends ContractsTestCase
             ['modules' => [['name' => 'stokvel', 'version' => '^1.0']]],
             ['modules' => [['name' => 'stokvel', 'version' => '1.0.0'], ['name' => 'stokvel', 'version' => '1.0.1']]],
             ['environment' => 'prod'],
+            ['application' => ['name' => 'x', 'id' => 'auth', 'source_directory' => 'src/X']], // a module's name (rule application.tables)
+            ['application' => ['name' => 'x', 'id' => 'silokit_x', 'source_directory' => 'src/X']],
             ['extra' => true],
         ] as $change) {
             try {

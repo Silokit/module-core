@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace SiloKit\Core\Database;
 
+use SiloKit\Contracts\Application\ApplicationRules;
+
 /**
  * Applies `NNNN_name.sql` files in order, each in its own transaction, recording a checksum.
  * Migrations only add (spec 3.6): destructive statements are refused before anything runs, and an
  * applied migration whose file has changed stops the run.
  *
- * Modules migrate in their own namespace ("module:ecommerce"), applications in theirs ("app:myapp"),
+ * Modules migrate in their own namespace ("module:ecommerce"), applications in theirs ("app:myapp"; D53: Silo
+ * databases only, and rules application.* on each file and on the tables it leaves),
  * so their ids never collide with Core's
  * or each other's. In a Silo database, every migration must leave every table that has a silo_id
  * column under Core's forced row-level security (silokit_unprotected_tables(), silo migration 0004);
@@ -50,10 +53,12 @@ final class Migrator
      */
     public function migrate(\PDO $pdo, string $directory, string $namespace = ''): array
     {
-        if ($namespace !== '' && preg_match('/^(module|app):[a-z][a-z0-9-]{1,63}$/D', $namespace) !== 1) {
+        if ($namespace !== '' && preg_match('/^(module|app):[a-z][a-z0-9_-]{1,63}$/D', $namespace) !== 1) {
             throw new \InvalidArgumentException("Migration namespace must be 'module:<name>' or 'app:<name>'.");
         }
         $prefix = $namespace === '' ? '' : "{$namespace}/";
+        // D53: an application's migrations follow rules application.* on top of the additive ones.
+        $application = str_starts_with($namespace, 'app:') ? ApplicationRules::checkId(substr($namespace, 4)) : null;
         $files = glob(rtrim($directory, '/') . '/*.sql') ?: [];
         sort($files, SORT_STRING);
         $migrations = [];
@@ -65,6 +70,9 @@ final class Migrator
             $sql = (string) file_get_contents($file);
             if (($v = self::violations($sql)) !== []) {
                 throw new \RuntimeException("Migration {$id} is not additive: " . implode(', ', $v) . '.');
+            }
+            if ($application !== null && ($v = ApplicationRules::statementViolations($application, $sql)) !== []) {
+                throw new \RuntimeException("Migration {$prefix}{$id} breaks rule application.tables: " . implode(', ', $v) . '.');
             }
             $migrations[$prefix . $id] = ['sql' => $sql, 'checksum' => hash('sha256', $sql)];
         }
@@ -81,6 +89,9 @@ final class Migrator
             }
         }
 
+        if ($application !== null && $pdo->query("SELECT to_regproc('silokit_append_only') IS NOT NULL")->fetchColumn() !== true) {
+            throw new \RuntimeException('Application migrations run on Silo databases only, after Core\'s silo migrations (D53).');
+        }
         $ran = [];
         foreach ($migrations as $id => $m) {
             if (isset($applied[$id])) {
@@ -90,6 +101,9 @@ final class Migrator
             try {
                 $pdo->exec($m['sql']);
                 self::assertSilosIsolated($pdo, $id);
+                if ($application !== null) {
+                    self::assertApplicationTables($pdo, $application, $id);
+                }
                 $pdo->prepare('INSERT INTO silokit_migrations (id, checksum) VALUES (?, ?)')->execute([$id, $m['checksum']]);
                 $pdo->commit();
             } catch (\Throwable $e) {
@@ -100,6 +114,26 @@ final class Migrator
         }
 
         return $ran;
+    }
+
+    /** Rule application.tables after the migration: each of the application's tables has silo_id and Core's isolation. */
+    private static function assertApplicationTables(\PDO $pdo, string $application, string $id): void
+    {
+        $q = $pdo->prepare(
+            "SELECT c.relname AS table,
+                    EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'silo_id' AND NOT a.attisdropped) AS silo_id,
+                    (c.relrowsecurity AND c.relforcerowsecurity
+                     AND EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polname = 'silokit_silo_isolation')) AS protected
+               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = current_schema()
+              WHERE c.relkind IN ('r', 'p') AND left(c.relname, length(:p)) = :p",
+        );
+        $q->execute(['p' => $application . '_']);
+        $tables = array_map(static fn (array $r): array => ['table' => $r['table'], 'silo_id' => (bool) $r['silo_id'], 'protected' => (bool) $r['protected']],
+            $q->fetchAll(\PDO::FETCH_ASSOC));
+        if (($v = ApplicationRules::tableViolations($application, $tables)) !== []) {
+            throw new \RuntimeException("Migration {$id} breaks rule application.tables: " . implode(', ', $v)
+                . '. Every application table has silo_id and silokit_protect_table().');
+        }
     }
 
     private static function assertSilosIsolated(\PDO $pdo, string $id): void

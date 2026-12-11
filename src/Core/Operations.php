@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SiloKit\Core;
 
+use SiloKit\Core\Config\AppConfig;
+
 use SiloKit\Contracts\Identifier\SiloId;
 use SiloKit\Contracts\Idempotency\Scope;
 use SiloKit\Contracts\Time\Clock;
@@ -99,6 +101,24 @@ final class Operations
     public function migrateSiloModule(string $placementRef, string $module, string $directory): array
     {
         return (new Migrator())->migrate($this->maintenance->connectionFor($placementRef), $directory, "module:{$module}");
+    }
+
+    /**
+     * The application's own Silo migrations (D53; rules application.*), in namespace `app:<id>`, after Core's
+     * and the modules'. `$config` is the application's silokit.yaml; `$projectDir` the directory its
+     * `application.migrations` is relative to. Add-only, prefixed `<id>_`, nothing outside the prefix, and every
+     * table with silo_id and Core's isolation, or the migration is rolled back. Never on the Hub.
+     *
+     * @return list<string> migrations applied
+     */
+    public function migrateApplication(string $placementRef, AppConfig $config, string $projectDir): array
+    {
+        if ($config->applicationId === null || $config->migrations === null) {
+            throw new \InvalidArgumentException('silokit.yaml names no application.id and application.migrations.');
+        }
+
+        return (new Migrator())->migrate($this->maintenance->connectionFor($placementRef), rtrim($projectDir, '/') . '/' . $config->migrations,
+            "app:{$config->applicationId}");
     }
 
     /**

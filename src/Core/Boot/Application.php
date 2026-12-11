@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SiloKit\Core\Boot;
 
+use SiloKit\Contracts\Database\SiloWork;
+
 use SiloKit\Contracts\Identity\PersonDirectory;
 use SiloKit\Contracts\Policy\PolicyInstallations;
 use SiloKit\Core\Change\SensitiveChanges;
@@ -29,5 +31,16 @@ final class Application
     public function facade(string $siloId): SiloKit
     {
         return $this->kernel->facade($siloId);
+    }
+
+    /**
+     * Core's Silo unit of work, for the application's own tables (D53; framework-integration §8): run its
+     * work with a resolved SiloContext; the transaction is set to that Silo, Policy is read inside it, and
+     * its audit records and outbox events commit with the application's rows. The transaction's connection
+     * is the approved adapter for the application's `<id>_` tables only.
+     */
+    public function work(): SiloWork
+    {
+        return $this->kernel->work();
     }
 }
