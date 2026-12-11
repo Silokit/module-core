@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **`ModuleServices::persons()` and `extension()`** (module-core-contracts `HubServices`): the Hub
+  `PgPersonDirectory`, and the extension of a module booted before the caller. Needs module-core-contracts `8aae88a`. Contracts pin moved to
+  `29483fd` (authentication 0.1.0); the conformance suite passes there, and so do the 49 integration tests
+  on PostgreSQL 16 (11 Dec 2026).
+
 - **Hub units of work for modules (D52 A4).** `ModuleServices` implements `HubServices::hubWork()`:
   `PgHubWork`, one transaction on the Hub's application connection with the Hub audit stream (its chain
   locked for the transaction) and the Hub outbox (Hub-scoped events only), retried on serialization

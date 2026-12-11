@@ -12,6 +12,8 @@ use SiloKit\Contracts\Error\ErrorCode;
 use SiloKit\Contracts\Error\SiloKitException;
 use SiloKit\Contracts\Identifier\SiloId;
 use SiloKit\Contracts\Database\HubWork;
+use SiloKit\Contracts\Identity\PersonDirectory;
+use SiloKit\Contracts\Module\Extension;
 use SiloKit\Contracts\Module\HubServices;
 use SiloKit\Contracts\Policy\Authorization;
 use SiloKit\Contracts\Recovery\RecoveryPause;
@@ -22,6 +24,7 @@ use SiloKit\Contracts\Security\SecuritySignals;
 use SiloKit\Contracts\Time\Clock;
 use SiloKit\Core\Kernel;
 use SiloKit\Core\Postgres\PgHubWork;
+use SiloKit\Core\Postgres\PgPersonDirectory;
 use SiloKit\Core\Silo\Placements;
 use SiloKit\Core\Silo\SiloRegistry;
 
@@ -33,6 +36,7 @@ use SiloKit\Core\Silo\SiloRegistry;
 final class ModuleServices implements HubServices
 {
     private ?HubWork $hubWork = null;
+    private ?PersonDirectory $persons = null;
 
     /** @param array<string, mixed> $config @param \ArrayObject<string, \SiloKit\Contracts\Module\Extension> $booted */
     public function __construct(
@@ -87,6 +91,16 @@ final class ModuleServices implements HubServices
     public function hubWork(): HubWork
     {
         return $this->hubWork ??= new PgHubWork($this->hub, $this->clock);
+    }
+
+    public function persons(): PersonDirectory
+    {
+        return $this->persons ??= new PgPersonDirectory($this->hub, $this->kernel->resolver(), $this->kernel->authorizer(), $this->clock);
+    }
+
+    public function extension(string $name): ?Extension
+    {
+        return $this->booted[$name] ?? null;
     }
 
     public function freezes(): FreezeCheck
