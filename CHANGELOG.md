@@ -2,6 +2,11 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Assistant-initiated actions (D64, amendment v12.1.31).** Contracts pinned at `c5009e7` (from `63f3711`; the
+  whole suite passes on the new pin, 167/167 on PostgreSQL 16). `PolicyEngine` takes `security.initiated_via` from
+  the request's security context and ignores a caller's own `security.*` attributes (rule policy.initiated-via);
+  audit records carry `initiated_via` in `security_context` when it is `assistant`.
+
 - **`PgSiloWork::runIdempotent()` (D55, amendment v12.1.22; rule idempotency.atomic-completion).** The record in
   `silokit_idempotency_records` is inserted first, as `completed` with 90 days' retention, in the unit's own
   transaction; the work runs only for a new key and its result is stored with its effect. A completed key

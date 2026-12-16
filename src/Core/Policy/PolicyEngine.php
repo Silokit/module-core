@@ -15,7 +15,8 @@ use SiloKit\Contracts\Policy\PolicyRequest;
  * Deny-by-default evaluation of one Silo's policy (spec 2.5, contracts policy/document):
  * any matching DENY wins; otherwise a matching ALLOW is required; otherwise DENY.
  * A rule naming no roles or service principals matches nobody. All conditions must hold.
- * Role alone is never enough when a rule has conditions.
+ * Role alone is never enough when a rule has conditions. `security.initiated_via` is taken from the request's
+ * security context (D64); a caller's own `security.*` attributes are ignored.
  */
 final class PolicyEngine implements PolicyDecisionPoint
 {
@@ -62,8 +63,11 @@ final class PolicyEngine implements PolicyDecisionPoint
         if (!$who || !\in_array($request->action, $rule['actions'], true) || !\in_array($request->resourceType, $rule['resource_types'], true)) {
             return false;
         }
+        // Rule policy.initiated-via (D64): `security.*` attributes come from the security context, never the caller.
+        $attributes = array_filter($request->attributes, static fn (string $k): bool => !str_starts_with($k, 'security.'), ARRAY_FILTER_USE_KEY);
+        $attributes['security.initiated_via'] = $request->context->security->initiatedVia->value;
         foreach ($rule['conditions'] as $condition) {
-            if (!$this->holds($condition, $request->attributes)) {
+            if (!$this->holds($condition, $attributes)) {
                 return false;
             }
         }

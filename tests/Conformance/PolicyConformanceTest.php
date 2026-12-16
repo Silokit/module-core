@@ -29,6 +29,9 @@ final class PolicyConformanceTest extends ContractsTestCase
             $context = isset($r['service_principal_id'])
                 ? Contexts::service(Id::of(IdType::ServicePrincipal, $r['service_principal_id']))
                 : Contexts::persona([$r['role']]);
+            if (($r['security']['initiated_via'] ?? 'direct') === 'assistant') {
+                $context = $context->viaAssistant();
+            }
             $decision = $engine->decide(new PolicyRequest($context, $r['action'], $r['resource_type'], null, $r['attributes'] ?? []));
             self::assertSame($case['effect'], $decision->effect->value, $case['name']);
         }

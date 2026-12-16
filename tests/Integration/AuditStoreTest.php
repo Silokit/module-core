@@ -42,6 +42,21 @@ final class AuditStoreTest extends PgTestCase
         self::$admin->exec('DELETE FROM silokit_audit_records');
     }
 
+    /** D64: an action the person confirmed from the assistant says so in the chain; a direct one is as before. */
+    public function testAnAssistantProposedActionIsRecordedAsSuch(): void
+    {
+        $context = self::context('SILO-AUDAI');
+        $tx = self::tx();
+        foreach ([$context, $context->viaAssistant()] as $c) {
+            $tx->run($c, fn (\PDO $p) => (new AuditRecorder(new PgAuditLog($p), new FixedClock()))
+                ->record($c, 'UPDATE', 'payee_account', null, AuditResult::Success, after: []));
+        }
+        $records = $tx->run($context, fn (\PDO $p) => (new PgAuditLog($p))->read(Scope::silo(SiloId::of('SILO-AUDAI'))));
+        self::assertArrayNotHasKey('initiated_via', (array) $records[0]['security_context'], 'direct is left out, as before D64');
+        self::assertSame('assistant', ((array) $records[1]['security_context'])['initiated_via']);
+        self::assertTrue(AuditChain::verify($records, ['sequence' => '2', 'head_hash' => $records[1]['hash']]));
+    }
+
     /** Regression: head() sorted the sequence as text, so '9' came after '10' and every stream jammed at its tenth record. */
     public function testStreamsKeepGrowingPastTenRecordsInSiloAndHub(): void
     {
