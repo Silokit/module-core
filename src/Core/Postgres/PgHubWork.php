@@ -62,6 +62,12 @@ final class PgHubWork implements HubWork
         }
     }
 
+    /** The Hub audit stream and outbox on a transaction someone else opened (PgPersonDirectory's idempotent work). */
+    public static function transactionOn(\PDO $pdo, Clock $clock): WorkTransaction
+    {
+        return self::transaction($pdo, $clock);
+    }
+
     private static function transaction(\PDO $pdo, Clock $clock): WorkTransaction
     {
         $log = new class ($pdo) implements AuditLog {

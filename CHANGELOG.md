@@ -2,6 +2,16 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Erasing a PERSON (D68, amendment v12.1.34).** Contracts pinned at `7ddaec7` (D67 and D68; identity
+  1.0.0-rc.4, module 1.0.0-rc.3). `Identity\PersonErasures` and `CorePersonEraser`; Hub migration
+  `0011_person_erasure` (erasures, Hub tombstones, PERSON legal holds, append-only); `PgPersonDirectory`
+  `orderErasure`, `erasure`, `placeLegalHold`, `releaseLegalHold`; `ModuleManifest::$personalData`;
+  `Application::$erasures`; `SiloLifecycle` hands `person_data` tombstones to the erasers after a restore (fails
+  closed with `ERASURE_UNAVAILABLE` without them) and marks them applied when the whole Silo is erased;
+  `Operations::lifecycle()`/`restore()` take the erasures; `PgHubWork::transactionOn`. Silo tombstones are marked
+  applied in the Hub after the Silo's erasers commit (two databases; erasers are idempotent). 172/172 on
+  PostgreSQL 16.
+
 - **Assistant-initiated actions (D64, amendment v12.1.31).** Contracts pinned at `c5009e7` (from `63f3711`; the
   whole suite passes on the new pin, 167/167 on PostgreSQL 16). `PolicyEngine` takes `security.initiated_via` from
   the request's security context and ignores a caller's own `security.*` attributes (rule policy.initiated-via);

@@ -25,6 +25,9 @@ use SiloKit\Core\Policy\Authorizer;
 use SiloKit\Core\Policy\StoredPolicy;
 use SiloKit\Core\Postgres\PgAuditWriter;
 use SiloKit\Core\Postgres\PgHub;
+use SiloKit\Contracts\Context\SiloContext;
+use SiloKit\Core\Identity\PersonErasures;
+use SiloKit\Core\Postgres\PgHubWork;
 use SiloKit\Core\Postgres\PgPersonDirectory;
 use SiloKit\Core\Postgres\PgPolicyInstallations;
 use SiloKit\Core\Postgres\PgPolicyStore;
@@ -66,8 +69,19 @@ final class Boot
         };
         $platform = SiloId::of((string) ($runtime['platform_silo'] ?? ''));
 
+        $contextIn = null;
         $kernel = Kernel::postgres($runtime['database'], static function (Kernel $kernel, PgConnections $connections, string $hubName, Placements $placements, PgHub $hub)
-            use ($runtime, $config, $providers, $signals, $platform, $clock): Registry {
+            use ($runtime, $config, $providers, $signals, $platform, $clock, &$contextIn): Registry {
+            // D68: Core's erasure context in another Silo: the caller's principal and ids, that Silo's connection.
+            $contextIn = static function (SiloContext $from, SiloId $to) use ($hub, $placements): SiloContext {
+                $silo = $hub->silos()->find($to);
+                $connection = $silo === null ? null : $placements->connectionFor($silo->placementRef);
+                if ($connection === null) {
+                    throw new SiloKitException(ErrorCode::SiloAccessDenied, "No connection serves {$to->value}.");
+                }
+
+                return new SiloContext($to, $from->principal, $from->requestId, $from->correlationId, $from->security, [], $connection, $from->membershipVerifiedAt);
+            };
             $hubPdo = static fn (): \PDO => $connections->get($hubName);
             // Own sessions: a separate pool, so Sniffer Dog's writes never wait on an application transaction.
             $ownTx = new SiloTransaction(new PgConnections($runtime['database']['connections']));
@@ -101,8 +115,10 @@ final class Boot
         $hubPdo = static fn (): \PDO => $hubConnections->get($hubName);
         $changes = new SensitiveChanges($hubPdo, $kernel->authorizer(), $kernel->audit(), $clock);
 
-        return new Application($kernel, $config, $changes, new PgPersonDirectory($hubPdo, $kernel->resolver(), $kernel->authorizer(), $clock),
-            new PgPolicyInstallations($kernel->transactions(), $changes, $kernel->authorizer()));
+        $erasures = new PersonErasures($kernel->modules(), $contextIn, $kernel->work(), new PgHubWork($hubPdo, $clock), $clock, $signals);
+
+        return new Application($kernel, $config, $changes, new PgPersonDirectory($hubPdo, $kernel->resolver(), $kernel->authorizer(), $clock, $erasures),
+            new PgPolicyInstallations($kernel->transactions(), $changes, $kernel->authorizer()), $erasures);
     }
 
     /**

@@ -138,7 +138,8 @@ Code and integration tests exist; the tests have **not** run yet, so none of thi
 
 | Component | What it is meant to guarantee |
 | --- | --- |
-| `Postgres\PgPersonDirectory`, hub migration 0008 | contracts `Identity\PersonDirectory` for framework integrations: PERSON lookup by exact auth_ref, creation, linking a second sign-in, PERSONAs in the context Silo. Service principals only, Policy on `person` / `persona`, audited in the Hub chain. One PERSON per auth_ref (primary key). Hub-scoped idempotency records commit in the same Hub transaction as the effect (rule idempotency.atomic-completion). Erasure refuses until the erasers exist |
+| `Identity\PersonErasures`, `CorePersonEraser`, hub migration 0011 | Erasing a PERSON (D68, rule identity.erasure). `orderErasure` checks the erasers (`ERASURE_UNAVAILABLE`), the financial positions (`FINANCIAL_ENFORCEMENT_UNAVAILABLE`) and the guards, then in one Hub transaction writes the Hub tombstone (`silokit_person_tombstones`) and one `person_data` tombstone per Silo, revokes the PERSONAs and sets the PERSON `erased` (`PersonErasureOrdered`). `apply()` (a worker) runs the Hub erasers with the Hub tombstone, each Silo's erasers in its unit of work, completes erasures (`PersonErased`) and signals any still open after 24 hours; `reapplySilo` / `reapplyHub` after a restore. Erasers: Core's (name, locale, sign-in references, PERSONA attributes), modules' (`ProvidesPersonErasers`, manifest `personal_data`) and the application's (`Application::$erasures->register()`). *Setup:* the Hub application role needs INSERT and UPDATE on `silokit_tombstones`, `silokit_person_*`, and DELETE on `silokit_auth_refs` |
+| `Postgres\PgPersonDirectory`, hub migration 0008 | contracts `Identity\PersonDirectory` for framework integrations: PERSON lookup by exact auth_ref, creation, linking a second sign-in, PERSONAs in the context Silo. Service principals only, Policy on `person` / `persona`, audited in the Hub chain. One PERSON per auth_ref (primary key). Hub-scoped idempotency records commit in the same Hub transaction as the effect (rule idempotency.atomic-completion). Erasure is ordered here through `Identity\PersonErasures` (D68); a directory built without it refuses with `ERASURE_UNAVAILABLE` |
 | `Postgres\PgPolicyInstallations`, silo migration 0005 | contracts `Policy\PolicyInstallations` (rule policy.install): a document becomes active only through its `security_policy` change, approved by someone other than the proposer for the document's digest; the active one is superseded in the same transaction; the database refuses edits and backward moves. A Silo's first document is still seeded by the operator's setup (a Silo with no Policy denies everything) |
 | `Event\Publisher` | Now extends contracts `Event\BrokerPublisher`; `OutboxRelay` and `Operations::hubRelay()` accept any broker publisher |
 
@@ -158,7 +159,6 @@ The logic above is storage-independent and tested with in-memory doubles that li
   contracts `BrokerPublisher`, for example the Symfony bundle).
 - Recording idempotency completion atomically with the business effect **in Silo operations**
   (`PgIdempotencyStore` still completes separately; the Hub directory's records are atomic).
-- PERSON erasure through the directory (rule identity.erasure).
 - The Live Agent (`src/Core/Agent/`).
 
 - Production `ArtifactSource` (registry download) and `ReleaseKeys` (key registry with rotation),

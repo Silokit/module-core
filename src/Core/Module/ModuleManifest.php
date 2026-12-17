@@ -23,6 +23,8 @@ final class ModuleManifest
         public readonly string $coreConstraint,
         public readonly array $dependencies,
         public readonly string $isolation,
+        /** D68: the module keeps personal data and must register a PersonEraser. */
+        public readonly bool $personalData = false,
     ) {
     }
 
@@ -30,7 +32,7 @@ final class ModuleManifest
     public static function fromContract(array $m): self
     {
         $keys = array_keys($m);
-        if (array_diff(self::REQUIRED, $keys) !== [] || array_diff($keys, self::REQUIRED) !== []) {
+        if (array_diff(self::REQUIRED, $keys) !== [] || array_diff($keys, [...self::REQUIRED, 'personal_data']) !== []) {
             throw ContractViolation::validation('Module manifest has missing or unexpected fields.');
         }
         if (!\is_string($m['name']) || preg_match(self::NAME, $m['name']) !== 1
@@ -51,7 +53,11 @@ final class ModuleManifest
             $dependencies[$dep['name']] = $dep['constraint'];
         }
 
+        if (\array_key_exists('personal_data', $m) && !\is_bool($m['personal_data'])) {
+            throw ContractViolation::validation('Module manifest personal_data is a boolean.');
+        }
+
         return new self($m['name'], $m['version'], $class, (string) $m['contracts_version'],
-            (string) $m['core_constraint'], $dependencies, $m['isolation']);
+            (string) $m['core_constraint'], $dependencies, $m['isolation'], (bool) ($m['personal_data'] ?? false));
     }
 }

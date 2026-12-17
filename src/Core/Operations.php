@@ -132,20 +132,21 @@ final class Operations
         return (new Migrator())->migrate($this->hubMaintenance(), $directory, "module:{$module}");
     }
 
-    public function lifecycle(?FinancialPosition $finances = null): SiloLifecycle
+    public function lifecycle(?FinancialPosition $finances = null, ?\SiloKit\Core\Identity\PersonErasures $erasures = null): SiloLifecycle
     {
         $hub = $this->hubMaintenance();
 
         return new SiloLifecycle(new PgSiloAdministration($hub, $this->clock), (new PgHub($hub))->silos(),
             new PgSiloStorage($this->maintenance, "{$this->migrations}/silo"), $this->kernel->authorizer(), $this->kernel->modules(),
-            $this->clock, $finances);
+            $this->clock, $finances, $erasures);
     }
 
-    public function restore(Restorer $restorer, ?FinancialRecovery $finances = null, bool $liveMoney = false): SiloRestore
+    public function restore(Restorer $restorer, ?FinancialRecovery $finances = null, bool $liveMoney = false,
+        ?\SiloKit\Core\Identity\PersonErasures $erasures = null): SiloRestore
     {
         $hub = $this->hubMaintenance();
 
-        return new SiloRestore($this->lifecycle(), (new PgHub($hub))->silos(), new PgSiloAdministration($hub, $this->clock), $restorer,
+        return new SiloRestore($this->lifecycle(null, $erasures), (new PgHub($hub))->silos(), new PgSiloAdministration($hub, $this->clock), $restorer,
             new PgRecoveryStorage($this->maintenance), $this->checkpointStore(), new CheckpointVerifier($this->signingKeys()),
             new PgRecoveryReports($hub), $this->clock, $liveMoney, $finances);
     }

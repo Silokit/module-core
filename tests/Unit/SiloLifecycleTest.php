@@ -204,6 +204,25 @@ final class SiloLifecycleTest extends TestCase
         $this->expectCode(ErrorCode::InvalidTransition, fn () => $l->suspend($this->operator, $shop, 'too late'));
     }
 
+    /** D68: PERSON erasure tombstones go to the erasers, never to Silo storage; a restore without erasers fails closed. */
+    public function testPersonTombstonesNeedTheErasersAfterARestoreUnlessTheSiloIsErased(): void
+    {
+        $l = $this->lifecycle();
+        $shop = SiloId::of(self::SHOP);
+        $person = new Tombstone(Id::generate(IdType::Tombstone), $shop, 'person_data', (string) Id::generate(IdType::Person), 'erase', 'plan',
+            new \DateTimeImmutable(), null, 'aud_x');
+        $this->hub->tombstones[$person->tombstoneId->value] = $person;
+        $this->expectCode(ErrorCode::ErasureUnavailable, fn () => $l->reapplyAfterRestore($this->operator, $shop));
+        self::assertSame([], $this->storageCalls, 'Silo storage never handles a PERSON\'s tombstone');
+
+        // Deleting the whole Silo takes the PERSON's data too: the PERSON tombstone is marked applied, no eraser needed.
+        $l->orderDeletion($this->operator, $shop, 'owner closed the shop', 'plan-za-7y');
+        $l->applyDeletion($this->operator, $shop);
+        self::assertSame(['apply:erase:' . self::SHOP . '@pl-1'], $this->storageCalls);
+        self::assertNotNull($this->hub->tombstones[$person->tombstoneId->value]->appliedAt);
+        self::assertSame(1, $l->reapplyAfterRestore($this->operator, $shop), 'only the Silo-wide erase is re-applied');
+    }
+
     public function testProvisioningIsARecordedWorkflowThatNeverFailsSilently(): void
     {
         $l = $this->lifecycle();

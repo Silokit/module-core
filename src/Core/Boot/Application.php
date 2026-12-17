@@ -25,6 +25,8 @@ final class Application
         public readonly SensitiveChanges $changes,
         public readonly ?PersonDirectory $persons = null,
         public readonly ?PolicyInstallations $policies = null,
+        /** D68: erasing PERSONs; register the application's erasers here, apply() from a worker. */
+        public readonly ?\SiloKit\Core\Identity\PersonErasures $erasures = null,
     ) {
     }
 

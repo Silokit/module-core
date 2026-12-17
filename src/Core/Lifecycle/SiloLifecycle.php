@@ -38,6 +38,8 @@ final class SiloLifecycle
         private readonly Registry $modules,
         private readonly Clock $clock,
         private readonly ?FinancialPosition $finances = null,
+        /** D68: re-applies a restored Silo's person_data tombstones through the erasers. */
+        private readonly ?\SiloKit\Core\Identity\PersonErasures $erasures = null,
     ) {
         $this->machine = Machines::get('silo');
     }
@@ -128,7 +130,7 @@ final class SiloLifecycle
             return;
         }
         $this->machine->require($record->status, 'deleted', 'deletion_applied');
-        $this->applyTombstones($siloId, $record->placementRef);
+        $this->applyTombstones($operator, $siloId, $record->placementRef);
         $this->transition($operator, $siloId, 'deleting', 'deleted', 'deletion_applied', 'DELETE', 'deletion applied', [], null);
     }
 
@@ -141,7 +143,7 @@ final class SiloLifecycle
     public function reapplyAfterRestore(SiloContext $operator, SiloId $siloId): int
     {
         $this->authorize($operator, 'RESTORE', $siloId);
-        return $this->applyTombstones($siloId, $this->record($siloId)->placementRef, force: true);
+        return $this->applyTombstones($operator, $siloId, $this->record($siloId)->placementRef, force: true);
     }
 
     /**
@@ -175,10 +177,21 @@ final class SiloLifecycle
             ['single_writable_primary' => $singleWritablePrimary, 'reconciled' => $reconciled], null, Id::generate(IdType::ControlEntry));
     }
 
-    private function applyTombstones(SiloId $siloId, string $placementRef, bool $force = false): int
+    private function applyTombstones(SiloContext $operator, SiloId $siloId, string $placementRef, bool $force = false): int
     {
         $applied = 0;
-        foreach ($this->hub->tombstones($siloId) as $tombstone) {
+        $tombstones = $this->hub->tombstones($siloId);
+        $siloErased = array_filter($tombstones, static fn (Tombstone $t): bool => $t->subjectType === 'silo' && $t->instruction === 'erase') !== [];
+        $people = false;
+        foreach ($tombstones as $tombstone) {
+            if ($tombstone->subjectType === 'person_data') {
+                // A Silo-wide erase takes the PERSON's data with everything else; otherwise the erasers re-apply it below.
+                if ($siloErased && $tombstone->appliedAt === null) {
+                    $this->hub->markApplied($tombstone->tombstoneId, $this->clock->now()->value);
+                }
+                $people = $people || !$siloErased;
+                continue;
+            }
             if ($tombstone->appliedAt !== null && !$force) {
                 continue;
             }
@@ -187,6 +200,12 @@ final class SiloLifecycle
                 $this->hub->markApplied($tombstone->tombstoneId, $this->clock->now()->value);
             }
             ++$applied;
+        }
+        if ($people && $force) {
+            // Spec 9.3: a restored Silo must not bring back an erased PERSON's data. Fail closed without the erasers.
+            $erasures = $this->erasures ?? throw new SiloKitException(ErrorCode::ErasureUnavailable,
+                "{$siloId->value} has PERSON erasures to re-apply, but no erasers are wired.");
+            $applied += $erasures->reapplySilo($operator, $siloId);
         }
 
         return $applied;

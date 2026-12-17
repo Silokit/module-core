@@ -205,11 +205,12 @@ final class PersonDirectoryPgTest extends PgTestCase
         }
     }
 
-    public function testErasureIsRefusedUntilBuilt(): void
+    /** D68: a directory without Core's erasures (module-auth's) refuses; PersonErasurePgTest covers erasure itself. */
+    public function testErasureIsRefusedWhereItIsNotWired(): void
     {
         $ref = AuthRef::application('shop', 'e-' . bin2hex(random_bytes(4)));
         $id = Id::of(IdType::Person, $this->directory->create($this->request(), 'Erase me', $ref, self::key($ref))['person_id']);
-        $this->expectCode(ErrorCode::InternalError,
+        $this->expectCode(ErrorCode::ErasureUnavailable,
             fn () => $this->directory->orderErasure($this->request(), $id, 'plan-1', 'Asked to be forgotten.', self::key($ref, 'erase')));
         self::assertSame('active', $this->directory->findByAuthRef($this->request(), $ref)['status']);
     }

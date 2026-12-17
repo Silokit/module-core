@@ -36,8 +36,8 @@ use SiloKit\Core\Audit\AuditRecorder;
  * first sign-in with the same key replays the first result, and a reference already held by another
  * PERSON is refused by the Hub's primary key (rule identity.auth-ref-unique).
  *
- * Not built yet: erasure (rule identity.erasure needs Silo-side erasers and person_data tombstones;
- * see README "Not built yet"). orderErasure() refuses until then.
+ * Erasure (D68) is ordered here, in the same idempotent Hub transaction, by Core's PersonErasures; without it
+ * (a directory built for module-auth's sign-in) orderErasure() refuses with ERASURE_UNAVAILABLE.
  */
 final class PgPersonDirectory implements PersonDirectory
 {
@@ -49,6 +49,7 @@ final class PgPersonDirectory implements PersonDirectory
         private readonly SiloResolver $resolver,
         private readonly Authorization $authorization,
         private readonly Clock $clock,
+        private readonly ?\SiloKit\Core\Identity\PersonErasures $erasures = null,
     ) {
     }
 
@@ -186,10 +187,69 @@ final class PgPersonDirectory implements PersonDirectory
     public function orderErasure(AuthenticatedRequest $caller, Id $personId, string $retentionPlanRef, string $reason, IdempotencyKey $key): array
     {
         self::expect($personId, IdType::Person);
-        $this->service($caller, 'ERASE', 'person', $personId->value, [], sensitive: true);
+        self::reason($reason);
+        $context = $this->service($caller, 'ERASE', 'person', $personId->value, [], sensitive: true);
+        $erasures = $this->erasures ?? throw new SiloKitException(ErrorCode::ErasureUnavailable, 'PERSON erasure is not wired in this application.');
 
-        // When built, erasure clears display_name and preferred_locale with the rest (rule localization.preference).
-        throw new SiloKitException(ErrorCode::InternalError, 'PERSON erasure is not built yet.');
+        return $this->idempotent($context, 'orderPersonErasure', $key, ['person_id' => $personId->value],
+            ['retention_plan_ref' => $retentionPlanRef, 'reason' => $reason],
+            fn (\PDO $pdo): array => $erasures->order($pdo, $context, $personId->value, $retentionPlanRef, $reason));
+    }
+
+    public function erasure(AuthenticatedRequest $caller, Id $personId): array
+    {
+        self::expect($personId, IdType::Person);
+        $this->service($caller, 'READ', 'person', $personId->value, ['field' => 'erasure']);
+        $found = $this->erasures?->erasure($this->pdo(), $personId->value);
+
+        return $found ?? throw new SiloKitException(ErrorCode::ResourceNotFound, 'No erasure was ordered for this PERSON.');
+    }
+
+    public function placeLegalHold(AuthenticatedRequest $caller, Id $personId, string $holdRef, string $reason): array
+    {
+        return $this->hold($caller, $personId, $holdRef, $reason, true);
+    }
+
+    public function releaseLegalHold(AuthenticatedRequest $caller, Id $personId, string $holdRef, string $reason): array
+    {
+        return $this->hold($caller, $personId, $holdRef, $reason, false);
+    }
+
+    /** @return array<string, mixed> contracts identity/person-legal-hold */
+    private function hold(AuthenticatedRequest $caller, Id $personId, string $holdRef, string $reason, bool $place): array
+    {
+        self::expect($personId, IdType::Person);
+        self::reason($reason);
+        if (trim($holdRef) === '' || mb_strlen($holdRef) > 200) {
+            throw ContractViolation::validation('A hold reference is 1–200 characters.');
+        }
+        $context = $this->service($caller, $place ? 'HOLD' : 'RELEASE_HOLD', 'person', $personId->value, [], sensitive: true);
+        $pdo = $this->pdo();
+        $pdo->beginTransaction();
+        try {
+            $this->lockPerson($pdo, $personId->value);
+            $now = $this->clock->now()->toString();
+            if ($place) {
+                $q = $pdo->prepare('INSERT INTO silokit_person_legal_holds (person_id, hold_ref, placed_at) VALUES (:p, :h, :at) ON CONFLICT DO NOTHING');
+                $q->execute(['p' => $personId->value, 'h' => $holdRef, 'at' => $now]);
+            } else {
+                $q = $pdo->prepare('UPDATE silokit_person_legal_holds SET released_at = :at WHERE person_id = :p AND hold_ref = :h AND released_at IS NULL');
+                $q->execute(['p' => $personId->value, 'h' => $holdRef, 'at' => $now]);
+            }
+            $r = $pdo->prepare('SELECT person_id, hold_ref, placed_at, released_at FROM silokit_person_legal_holds WHERE person_id = :p AND hold_ref = :h');
+            $r->execute(['p' => $personId->value, 'h' => $holdRef]);
+            $row = $r->fetch(\PDO::FETCH_ASSOC) ?: throw new SiloKitException(ErrorCode::ResourceNotFound, 'No such legal hold.');
+            if ($q->rowCount() === 1) { // a repeat changes nothing and records nothing
+                $this->hubAudit($pdo, $context, $place ? 'HOLD' : 'RELEASE_HOLD', 'person', $personId->value, $reason, ['hold_ref' => $holdRef]);
+            }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $this->rollBack($pdo);
+            throw $e;
+        }
+
+        return ['person_id' => $row['person_id'], 'hold_ref' => $row['hold_ref'], 'placed_at' => self::ts($row['placed_at']),
+            'released_at' => $row['released_at'] === null ? null : self::ts($row['released_at'])];
     }
 
     /** @param array<string, scalar|null> $attributes */
