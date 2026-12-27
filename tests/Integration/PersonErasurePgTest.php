@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SiloKit\Core\Tests\Integration;
 
 use Opis\JsonSchema\Validator;
+use SiloKit\Contracts\Communications\Recipient;
 use SiloKit\Contracts\Context\AuthenticatedRequest;
 use SiloKit\Contracts\Context\AuthenticationAssurance;
 use SiloKit\Contracts\Context\RiskLevel;
@@ -20,6 +21,7 @@ use SiloKit\Contracts\Identifier\IdType;
 use SiloKit\Contracts\Identifier\SiloId;
 use SiloKit\Contracts\Idempotency\IdempotencyKey;
 use SiloKit\Contracts\Identity\AuthRef;
+use SiloKit\Contracts\Identity\ErasureAddresses;
 use SiloKit\Contracts\Identity\ErasureReport;
 use SiloKit\Contracts\Identity\ErasureSubject;
 use SiloKit\Contracts\Identity\PersonEraser;
@@ -67,6 +69,11 @@ final class PersonErasurePgTest extends PgTestCase implements SiloResolver, Secu
     public bool $failing = false;
     /** @var list<array{silo: ?string, personas: list<string>}> */
     public array $erased = [];
+    /** @var list<list<string>> the addresses each Silo eraser was given (D68, phones erased last) */
+    public array $addressed = [];
+    /** @var list<string> PERSONs the fake auth module's final Hub step ran for */
+    public array $finals = [];
+    public bool $finalFailing = false;
 
     public static function setUpBeforeClass(): void
     {
@@ -112,6 +119,7 @@ final class PersonErasurePgTest extends PgTestCase implements SiloResolver, Secu
     {
         // The Hub is shared by this class's tests: leave no tombstone pending for the next one.
         $this->failing = false;
+        $this->finalFailing = false;
         if (isset($this->erasures)) {
             $this->erasures->apply($this->service(self::A));
         }
@@ -172,6 +180,7 @@ final class PersonErasurePgTest extends PgTestCase implements SiloResolver, Secu
                             throw new \RuntimeException('the shop is down');
                         }
                         $this->test->erased[] = ['silo' => $subject->siloId?->value, 'personas' => $subject->personaValues()];
+                        $this->test->addressed[] = array_map(static fn ($r): string => $r->channel . ':' . $r->value(), $subject->addresses);
 
                         return (new ErasureReport('module:shop'))->erased('order_contact', \count($subject->personaIds));
                     }
@@ -217,9 +226,55 @@ final class PersonErasurePgTest extends PgTestCase implements SiloResolver, Secu
             }
         };
         $extension = $position ? $shop : ($eraser ? $erasersOnly : $plain);
+        // module-auth as Core sees it: the PERSON's addresses, and a final Hub step that erases them.
+        $auth = new class($test) implements Extension, ProvidesPersonErasers, ErasureAddresses {
+            public function __construct(private readonly PersonErasurePgTest $test)
+            {
+            }
 
-        return new Registry([['manifest' => $manifest('shop', 'mandatory_when_money_enabled', $shopPersonalData), 'extension' => $extension]],
-            '0.1.0', '0.2.0');
+            public static function name(): string
+            {
+                return 'auth';
+            }
+
+            public function erasureAddresses(SiloContext $operator, Id $personId): array
+            {
+                return \in_array($personId->value, $this->test->finals, true) ? []
+                    : [Recipient::of('sms', '+27821234511'), Recipient::of('whatsapp', '+27821234511')];
+            }
+
+            public function personErasers(): array
+            {
+                return [new class($this->test) implements PersonEraser {
+                    public function __construct(private readonly PersonErasurePgTest $test)
+                    {
+                    }
+
+                    public function name(): string
+                    {
+                        return 'module:auth';
+                    }
+
+                    public function scope(): string
+                    {
+                        return self::HUB_FINAL;
+                    }
+
+                    public function erase(WorkTransaction $tx, ErasureSubject $subject): ErasureReport
+                    {
+                        if ($this->test->finalFailing) {
+                            throw new \RuntimeException('auth is down');
+                        }
+                        $this->test->finals[] = $subject->personId->value;
+
+                        return (new ErasureReport('module:auth'))->erased('phone_binding', 1);
+                    }
+                }];
+            }
+        };
+
+        return new Registry([['manifest' => $manifest('shop', 'mandatory_when_money_enabled', $shopPersonalData), 'extension' => $extension],
+            ['manifest' => $manifest('auth', 'optional', true), 'extension' => $auth]], '0.1.0', '0.2.0');
     }
 
     /** A signed-in PERSON with a name, a locale, a sign-in reference and PERSONAs in A (active) and B (revoked). @return array{0: string, 1: list<string>} */
@@ -291,6 +346,8 @@ final class PersonErasurePgTest extends PgTestCase implements SiloResolver, Secu
 
         self::assertSame(['applied' => 3, 'failed' => 0, 'completed' => 1], $this->erasures->apply($this->service(self::A)));
         self::assertSame([['silo' => self::A, 'personas' => [$a]], ['silo' => self::B, 'personas' => [$b]]], $this->erased);
+        self::assertSame(array_fill(0, 2, ['sms:+27821234511', 'whatsapp:+27821234511']), $this->addressed, 'each Silo eraser is given the PERSON\'s phones');
+        self::assertSame([$personId], $this->finals, 'phones erased last, once every tombstone is applied');
         self::assertNull($this->scalar('SELECT display_name FROM silokit_persons WHERE person_id = :p', $personId));
         self::assertNull($this->scalar('SELECT preferred_locale FROM silokit_persons WHERE person_id = :p', $personId));
         self::assertSame(0, (int) $this->scalar('SELECT count(*) FROM silokit_auth_refs WHERE person_id = :p', $personId));
@@ -314,6 +371,25 @@ final class PersonErasurePgTest extends PgTestCase implements SiloResolver, Secu
         $this->hub->prepare('UPDATE silokit_persons SET display_name = :n WHERE person_id = :p')->execute(['n' => 'Thandi Nkosi', 'p' => $personId]); // as a Hub restore would bring back
         self::assertGreaterThanOrEqual(1, $this->erasures->reapplyHub($this->service(self::A)));
         self::assertNull($this->scalar('SELECT display_name FROM silokit_persons WHERE person_id = :p', $personId), 'a restored Hub is erased again');
+        self::assertSame([$personId, $personId], array_values(array_filter($this->finals, static fn (string $p): bool => $p === $personId)), 'and its final step too');
+        self::assertSame([], end($this->addressed), 'after the final step, a restored Silo is erased without addresses');
+    }
+
+    /** D68, phones erased last: a failing final Hub step leaves the erasure ordered, signalled when late, and runs again. */
+    public function testAFailingFinalStepLeavesTheErasureOpen(): void
+    {
+        $dir = $this->directory();
+        [$personId] = $this->person($dir);
+        $this->order($dir, $personId);
+        $this->finalFailing = true;
+        self::assertSame(['applied' => 3, 'failed' => 0, 'completed' => 0], $this->erasures->apply($this->service(self::A)));
+        $open = $dir->erasure($this->request(), Id::of(IdType::Person, $personId));
+        self::assertSame(['ordered', null], [$open['status'], $open['applied_at']], 'every tombstone applied, the phones not yet erased');
+        self::assertSame(['PersonErasureOrdered'], $this->events($personId));
+        $this->finalFailing = false;
+        self::assertSame(['applied' => 0, 'failed' => 0, 'completed' => 1], $this->erasures->apply($this->service(self::A)));
+        self::assertSame('applied', $dir->erasure($this->request(), Id::of(IdType::Person, $personId))['status']);
+        self::assertSame(['PersonErasureOrdered', 'PersonErased'], $this->events($personId));
     }
 
     public function testAFailingEraserIsRetriedAndALateErasureIsSignalledOnce(): void
@@ -330,6 +406,7 @@ final class PersonErasurePgTest extends PgTestCase implements SiloResolver, Secu
         self::assertSame([['identity.erasure_overdue', null, ['person_id' => $personId]]], array_values(array_filter($this->signals,
             static fn (array $s): bool => ($s[2]['person_id'] ?? null) === $personId)), 'once');
         $this->failing = false;
+        $this->finalFailing = false;
         self::assertSame(['applied' => 2, 'failed' => 0, 'completed' => 1], $this->erasures->apply($this->service(self::A)));
     }
 

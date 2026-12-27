@@ -2,6 +2,14 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Phones erased last (D68, contracts `6bd431b`).** Before each Silo tombstone, `PersonErasures` asks extensions
+  implementing `ErasureAddresses` (module-auth) for the PERSON's addresses and gives them to the Silo erasers in
+  `ErasureSubject::$addresses`; they are never stored. Once every tombstone is applied, the `hub_final` erasers run
+  in the same Hub unit of work that records the erasure `applied` and publishes PersonErased. If one fails, the
+  erasure stays `ordered` (`erasure()` reports `applied` only after the final step) and is signalled when overdue.
+  `reapplyHub` runs the final step again for applied erasures. `register()` accepts `hub_final`. BootPgTest pins
+  ecommerce 0.2.0. 173/173 (PostgreSQL included).
+
 - **Erasing a PERSON (D68, amendment v12.1.34).** Contracts pinned at `7ddaec7` (D67 and D68; identity
   1.0.0-rc.4, module 1.0.0-rc.3). `Identity\PersonErasures` and `CorePersonEraser`; Hub migration
   `0011_person_erasure` (erasures, Hub tombstones, PERSON legal holds, append-only); `PgPersonDirectory`

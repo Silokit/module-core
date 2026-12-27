@@ -16,6 +16,7 @@ use SiloKit\Contracts\Identifier\Id;
 use SiloKit\Contracts\Identifier\IdType;
 use SiloKit\Contracts\Identifier\SiloId;
 use SiloKit\Contracts\Idempotency\Scope;
+use SiloKit\Contracts\Identity\ErasureAddresses;
 use SiloKit\Contracts\Identity\ErasureRules;
 use SiloKit\Contracts\Identity\ErasureSubject;
 use SiloKit\Contracts\Identity\PersonEraser;
@@ -71,8 +72,8 @@ final class PersonErasures
     /** An application's eraser (D53 T10; the bundle registers services tagged silokit.person_eraser). */
     public function register(PersonEraser $eraser): void
     {
-        if (!\in_array($eraser->scope(), [PersonEraser::HUB, PersonEraser::SILO], true)) {
-            throw new \InvalidArgumentException('An eraser is of Hub or Silo scope.');
+        if (!\in_array($eraser->scope(), [PersonEraser::HUB, PersonEraser::SILO, PersonEraser::HUB_FINAL], true)) {
+            throw new \InvalidArgumentException('An eraser is of Hub, Silo or final Hub scope.');
         }
         foreach ($this->erasers as $e) {
             if ($e->name() === $eraser->name() && $e->scope() === $eraser->scope()) {
@@ -164,7 +165,8 @@ final class PersonErasures
         $tombstones = array_map(static fn (array $r): array => ['tombstone_id' => $r['tombstone_id'], 'scope' => $r['scope'], 'silo_id' => $r['silo_id'],
             'applied_at' => self::ts($r['applied_at'])], $t->fetchAll(\PDO::FETCH_ASSOC));
 
-        return ['person_id' => $e['person_id'], 'status' => ErasureRules::status($tombstones), 'tombstone_ids' => array_column($tombstones, 'tombstone_id'),
+        return ['person_id' => $e['person_id'], // `applied` once the final Hub step has run too (phones erased last), not only every tombstone.
+            'status' => $e['applied_at'] === null ? 'ordered' : ErasureRules::status($tombstones), 'tombstone_ids' => array_column($tombstones, 'tombstone_id'),
             'tombstones' => $tombstones, 'retention_plan_ref' => $e['retention_plan_ref'], 'ordered_at' => self::ts($e['ordered_at']),
             'applied_at' => self::ts($e['applied_at'])];
     }
@@ -231,6 +233,12 @@ final class PersonErasures
         foreach ($rows as $t) {
             $this->applyHub($operator, $t, $t['applied_at'] === null);
         }
+        $finished = $this->hubWork->run($operator, static fn (WorkTransaction $tx): array => $tx->connection()->query(
+            'SELECT t.tombstone_id, t.person_id, t.retention_plan_ref FROM silokit_person_tombstones t
+             JOIN silokit_person_erasures e ON e.person_id = t.person_id WHERE e.applied_at IS NOT NULL ORDER BY t.person_id')->fetchAll(\PDO::FETCH_ASSOC));
+        foreach ($finished as $t) {
+            $this->hubWork->run($operator, fn (WorkTransaction $tx) => $this->runErasers($tx, $operator, self::hubSubject($t), PersonEraser::HUB_FINAL));
+        }
 
         return \count($rows);
     }
@@ -239,9 +247,7 @@ final class PersonErasures
     private function applyHub(SiloContext $operator, array $t, bool $mark): void
     {
         $this->hubWork->run($operator, function (WorkTransaction $tx) use ($operator, $t, $mark): void {
-            $subject = new ErasureSubject(Id::of(IdType::Person, $t['person_id']), Id::of(IdType::Tombstone, $t['tombstone_id']), PersonEraser::HUB, null, [],
-                $t['retention_plan_ref']);
-            $this->runErasers($tx, $operator, $subject, PersonEraser::HUB);
+            $this->runErasers($tx, $operator, self::hubSubject($t), PersonEraser::HUB);
             if ($mark) {
                 $tx->connection()->prepare('UPDATE silokit_person_tombstones SET applied_at = :at WHERE tombstone_id = :t AND applied_at IS NULL')
                     ->execute(['at' => $this->clock->now()->toString(), 't' => $t['tombstone_id']]);
@@ -259,7 +265,8 @@ final class PersonErasures
                 return $this->personasBySilo($tx->connection(), $t['person_id'])[$t['silo_id']] ?? [];
             });
             $subject = new ErasureSubject(Id::of(IdType::Person, $t['person_id']), Id::of(IdType::Tombstone, $t['tombstone_id']), PersonEraser::SILO, $silo,
-                array_map(static fn (string $p): Id => Id::of(IdType::Persona, $p), $personas), $t['retention_plan_ref']);
+                array_map(static fn (string $p): Id => Id::of(IdType::Persona, $p), $personas), $t['retention_plan_ref'],
+                $this->addresses($operator, Id::of(IdType::Person, $t['person_id'])));
             $context = ($this->contextIn)($operator, $silo);
             $this->work->run($context, fn (WorkTransaction $tx) => $this->runErasers($tx, $context, $subject, PersonEraser::SILO));
         }
@@ -285,18 +292,38 @@ final class PersonErasures
     /** Erasures with every tombstone applied become `applied`; open ones past a day are signalled once. */
     private function complete(SiloContext $operator): int
     {
-        return $this->hubWork->run($operator, function (WorkTransaction $tx) use ($operator): int {
+        $ready = $this->hubWork->run($operator, static fn (WorkTransaction $tx): array => $tx->connection()->query(
+            "SELECT t.tombstone_id, t.person_id, t.retention_plan_ref FROM silokit_person_erasures e
+             JOIN silokit_person_tombstones t ON t.person_id = e.person_id AND t.applied_at IS NOT NULL WHERE e.applied_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM silokit_tombstones s WHERE s.subject_type = 'person_data' AND s.subject_ref = e.person_id AND s.applied_at IS NULL)
+             ORDER BY e.person_id")->fetchAll(\PDO::FETCH_ASSOC));
+        $done = 0;
+        foreach ($ready as $t) {
+            // The final Hub step (phones erased last), then `applied`, in one Hub unit of work; a failure leaves it open.
+            try {
+                $done += $this->hubWork->run($operator, function (WorkTransaction $tx) use ($operator, $t): int {
+                    $pdo = $tx->connection();
+                    $lock = $pdo->prepare('SELECT 1 FROM silokit_person_erasures WHERE person_id = :p AND applied_at IS NULL FOR UPDATE');
+                    $lock->execute(['p' => $t['person_id']]);
+                    if ($lock->fetchColumn() === false) {
+                        return 0;
+                    }
+                    $this->runErasers($tx, $operator, self::hubSubject($t), PersonEraser::HUB_FINAL);
+                    $now = $this->clock->now();
+                    $pdo->prepare('UPDATE silokit_person_erasures SET applied_at = :at WHERE person_id = :p')->execute(['at' => $now->toString(), 'p' => $t['person_id']]);
+                    $tx->audit()->record($operator, 'ERASE', 'person', $t['person_id'], AuditResult::Success, 'applied', null, ['status' => 'applied']);
+                    $tx->outbox()->add($this->event($operator, 'PersonErased', $t['person_id'], 2, ['person_id' => $t['person_id'], 'applied_at' => $now->toString()]));
+
+                    return 1;
+                });
+            } catch (\Throwable) {
+                // left open: signalled once it is overdue
+            }
+        }
+
+        $this->hubWork->run($operator, function (WorkTransaction $tx): void {
             $pdo = $tx->connection();
             $now = $this->clock->now();
-            $done = $pdo->query("SELECT e.person_id FROM silokit_person_erasures e WHERE e.applied_at IS NULL
-                AND NOT EXISTS (SELECT 1 FROM silokit_person_tombstones t WHERE t.person_id = e.person_id AND t.applied_at IS NULL)
-                AND NOT EXISTS (SELECT 1 FROM silokit_tombstones t WHERE t.subject_type = 'person_data' AND t.subject_ref = e.person_id AND t.applied_at IS NULL)
-                ORDER BY e.person_id FOR UPDATE")->fetchAll(\PDO::FETCH_COLUMN);
-            foreach ($done as $personId) {
-                $pdo->prepare('UPDATE silokit_person_erasures SET applied_at = :at WHERE person_id = :p')->execute(['at' => $now->toString(), 'p' => $personId]);
-                $tx->audit()->record($operator, 'ERASE', 'person', $personId, AuditResult::Success, 'applied', null, ['status' => 'applied']);
-                $tx->outbox()->add($this->event($operator, 'PersonErased', $personId, 2, ['person_id' => $personId, 'applied_at' => $now->toString()]));
-            }
             $late = $pdo->prepare('SELECT person_id FROM silokit_person_erasures WHERE applied_at IS NULL AND overdue_signalled_at IS NULL
                 AND ordered_at <= :before ORDER BY person_id FOR UPDATE');
             $late->execute(['before' => Timestamp::fromDateTime($now->value->modify('-' . ErasureRules::OVERDUE_SECONDS . ' seconds'))->toString()]);
@@ -304,9 +331,34 @@ final class PersonErasures
                 $this->signals?->observe(ErasureRules::OVERDUE_SIGNAL, null, ['person_id' => $personId]);
                 $pdo->prepare('UPDATE silokit_person_erasures SET overdue_signalled_at = :at WHERE person_id = :p')->execute(['at' => $now->toString(), 'p' => $personId]);
             }
-
-            return \count($done);
         });
+
+        return $done;
+    }
+
+    /** @param array<string, mixed> $t a Hub tombstone row */
+    private static function hubSubject(array $t): ErasureSubject
+    {
+        return new ErasureSubject(Id::of(IdType::Person, $t['person_id']), Id::of(IdType::Tombstone, $t['tombstone_id']), PersonEraser::HUB, null, [],
+            $t['retention_plan_ref']);
+    }
+
+    /**
+     * The PERSON's addresses for Silo erasers (D68, phones erased last), from every extension implementing
+     * ErasureAddresses (module-auth). Never stored or logged.
+     *
+     * @return list<\SiloKit\Contracts\Communications\Recipient>
+     */
+    private function addresses(SiloContext $operator, Id $personId): array
+    {
+        $out = [];
+        foreach ($this->modules->entries() as ['extension' => $extension]) {
+            if ($extension instanceof ErasureAddresses) {
+                array_push($out, ...$extension->erasureAddresses($operator, $personId));
+            }
+        }
+
+        return $out;
     }
 
     private function requireErasers(): void

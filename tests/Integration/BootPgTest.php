@@ -111,7 +111,7 @@ final class BootPgTest extends PgTestCase
 
     public function testAnApplicationGetsItsModulesThroughTheFacadeWithNoHandWiring(): void
     {
-        $this->yaml(['ecommerce' => '0.1.0', 'security' => '0.1.0']);
+        $this->yaml(['ecommerce' => '0.2.0', 'security' => '0.1.0']);
         $kit = Boot::application($this->project, $this->runtime(), self::$clock)->facade(self::SHOP);
         self::assertSame(['security', 'ecommerce'], $kit->modules()->installed(), 'security boots first: ecommerce needs its freeze checks');
         self::assertInstanceOf(SecurityExtension::class, $kit->extension('security'));
@@ -130,11 +130,11 @@ final class BootPgTest extends PgTestCase
 
     public function testBootRefusesWhatSilokitYamlAndTheInstalledPackagesDisagreeOn(): void
     {
-        $this->yaml(['ecommerce' => '0.1.0', 'domain' => '0.1.0']);
+        $this->yaml(['ecommerce' => '0.2.0', 'domain' => '0.1.0']);
         self::assertStringContainsString("names 'domain', which is not installed", (string) self::code(fn () => Boot::application($this->project, $this->runtime(), self::$clock)));
-        $this->yaml(['ecommerce' => '0.2.0']);
-        self::assertStringContainsString('pins ecommerce 0.2.0, but 0.1.0 is installed', (string) self::code(fn () => Boot::application($this->project, $this->runtime(), self::$clock)));
-        $this->yaml(['ecommerce' => '0.1.0'], 'production', 'guard_dog');
+        $this->yaml(['ecommerce' => '0.9.0']);
+        self::assertStringContainsString('pins ecommerce 0.9.0, but 0.2.0 is installed', (string) self::code(fn () => Boot::application($this->project, $this->runtime(), self::$clock)));
+        $this->yaml(['ecommerce' => '0.2.0'], 'production', 'guard_dog');
         self::assertStringStartsWith('MODULE_INCOMPATIBLE', (string) self::code(fn () => Boot::application($this->project, $this->runtime(), self::$clock)),
             'production needs the security module');
 
