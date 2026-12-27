@@ -27,6 +27,8 @@ final class Application
         public readonly ?PolicyInstallations $policies = null,
         /** D68: erasing PERSONs; register the application's erasers here, apply() from a worker. */
         public readonly ?\SiloKit\Core\Identity\PersonErasures $erasures = null,
+        /** D70: deletes the expired rows of the application's expiring append-only tables. */
+        public readonly ?\SiloKit\Contracts\Database\AppendOnlyExpiry $expiry = null,
     ) {
     }
 

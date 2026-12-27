@@ -27,6 +27,7 @@ use SiloKit\Core\Postgres\PgAuditWriter;
 use SiloKit\Core\Postgres\PgHub;
 use SiloKit\Contracts\Context\SiloContext;
 use SiloKit\Core\Identity\PersonErasures;
+use SiloKit\Core\Postgres\PgAppendOnlyExpiry;
 use SiloKit\Core\Postgres\PgHubWork;
 use SiloKit\Core\Postgres\PgPersonDirectory;
 use SiloKit\Core\Postgres\PgPolicyInstallations;
@@ -118,7 +119,8 @@ final class Boot
         $erasures = new PersonErasures($kernel->modules(), $contextIn, $kernel->work(), new PgHubWork($hubPdo, $clock), $clock, $signals);
 
         return new Application($kernel, $config, $changes, new PgPersonDirectory($hubPdo, $kernel->resolver(), $kernel->authorizer(), $clock, $erasures),
-            new PgPolicyInstallations($kernel->transactions(), $changes, $kernel->authorizer()), $erasures);
+            new PgPolicyInstallations($kernel->transactions(), $changes, $kernel->authorizer()), $erasures,
+            new PgAppendOnlyExpiry($kernel->work(), $kernel->work(), $hubPdo));
     }
 
     /**
