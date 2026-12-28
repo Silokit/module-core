@@ -15,7 +15,9 @@ use SiloKit\Contracts\Time\Clock;
 use SiloKit\Core\Database\PgConnections;
 use SiloKit\Core\Database\SiloTransaction;
 use SiloKit\Core\Module\Registry;
+use SiloKit\Contracts\Policy\Disclosure;
 use SiloKit\Core\Policy\Authorizer;
+use SiloKit\Core\Policy\CoreDisclosure;
 use SiloKit\Core\Policy\PolicyStore;
 use SiloKit\Core\Policy\StoredPolicy;
 use SiloKit\Core\Postgres\PgSiloWork;
@@ -140,6 +142,12 @@ final class Kernel
     public function authorizer(): Authorizer
     {
         return $this->authorizer;
+    }
+
+    /** Reads through Policy's field rules (D71, rule policy.field-disclosure). */
+    public function disclosure(): Disclosure
+    {
+        return new CoreDisclosure($this->authorizer, $this->audit);
     }
 
     public function modules(): Registry
