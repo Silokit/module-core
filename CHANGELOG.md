@@ -2,6 +2,13 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Field disclosure by viewer (D71, contracts 340dd1f).** `PolicyEngine` evaluates rule `policy.field-disclosure`:
+  `viewers` match the request's viewer, `viewer.relation` comes only from it, and the decision gives the union of the
+  matching ALLOW rules' `fields` minus what DENY rules with `fields` withhold (`no_fields_disclosed` when nothing is
+  left). `PolicyDocument` accepts `fields` (READ only) and `viewers`. New `CoreDisclosure`: authorizes, removes withheld
+  fields, refuses a required one with `FIELD_WITHHELD`, and audits a read with a viewer (field names in `after`, never
+  values; `AUDIT_UNAVAILABLE` if it can't). 181/181 on PostgreSQL.
+
 - **Phones erased last (D68, contracts `6bd431b`).** Before each Silo tombstone, `PersonErasures` asks extensions
   implementing `ErasureAddresses` (module-auth) for the PERSON's addresses and gives them to the Silo erasers in
   `ErasureSubject::$addresses`; they are never stored. Once every tombstone is applied, the `hub_final` erasers run

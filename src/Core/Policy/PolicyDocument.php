@@ -14,7 +14,9 @@ use SiloKit\Contracts\Policy\Effect;
 final class PolicyDocument
 {
     private const OPERATORS = ['eq', 'neq', 'in', 'lte', 'gte', 'is_true', 'is_false'];
-    private const RULE_KEYS = ['rule_id', 'effect', 'actions', 'resource_types', 'roles', 'service_principal_ids', 'conditions'];
+    private const RULE_KEYS = ['rule_id', 'effect', 'actions', 'resource_types', 'roles', 'service_principal_ids', 'conditions', 'fields', 'viewers'];
+    private const FIELD = '/^[a-z][a-z0-9_]{0,63}$/D';
+    private const RELATION = '/^[a-z][a-z0-9_]{1,31}$/D';
 
     /** @param list<array<string, mixed>> $rules normalized rules */
     private function __construct(
@@ -69,6 +71,25 @@ final class PolicyDocument
                 || array_diff(array_keys($condition), ['attribute', 'operator', 'value']) !== []) {
                 throw ContractViolation::validation('Policy condition is malformed.');
             }
+        }
+
+        // Rule policy.field-disclosure (D71): fields and viewers are non-empty lists of names; fields only on READ.
+        foreach (['fields' => self::FIELD, 'viewers' => self::RELATION] as $key => $pattern) {
+            if (!\array_key_exists($key, $rule)) {
+                continue;
+            }
+            $names = $rule[$key];
+            if (!\is_array($names) || $names === [] || !array_is_list($names) || \count(array_unique($names)) !== \count($names)) {
+                throw ContractViolation::validation("Policy rule {$key} must be a non-empty list of distinct names.");
+            }
+            foreach ($names as $name) {
+                if (!\is_string($name) || preg_match($pattern, $name) !== 1) {
+                    throw ContractViolation::validation("Policy rule {$key} has a malformed name.");
+                }
+            }
+        }
+        if (\array_key_exists('fields', $rule) && array_values($rule['actions']) !== ['READ']) {
+            throw ContractViolation::validation('A policy rule with fields may only list the action READ.');
         }
 
         return $rule + ['roles' => [], 'service_principal_ids' => [], 'conditions' => []];

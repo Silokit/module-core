@@ -126,7 +126,16 @@ final class PolicyInstallationsPgTest extends PgTestCase
         $this->expectCode(ErrorCode::ValidationFailed, fn () => $this->installations->propose($this->operator, '9.1.0',
             [['rule_id' => 'bad', 'effect' => 'MAYBE', 'roles' => ['admin'], 'actions' => ['READ'], 'resource_types' => ['policy']]],
             'Malformed.', IdempotencyKey::of('malformed-' . bin2hex(random_bytes(8)))));
+        // D71: fields only on READ rules.
+        $this->expectCode(ErrorCode::ValidationFailed, fn () => $this->installations->propose($this->operator, '9.2.0',
+            [['rule_id' => 'fields-on-update', 'effect' => 'ALLOW', 'roles' => ['admin'], 'actions' => ['READ', 'UPDATE'], 'resource_types' => ['policy'],
+                'fields' => ['label']]], 'Malformed.', IdempotencyKey::of('malformed-' . bin2hex(random_bytes(8)))));
         self::assertSame($before, (int) self::$admin->query('SELECT count(*) FROM silokit_policy_documents')->fetchColumn());
+        $fielded = $this->installations->propose($this->operator, '9.3.0', [...self::ADMIN_RULES, ['rule_id' => 'runner-fields', 'effect' => 'ALLOW',
+            'roles' => ['admin'], 'actions' => ['READ'], 'resource_types' => ['parcel'], 'viewers' => ['runner'], 'fields' => ['label']]],
+            'A field rule (D71).', IdempotencyKey::of('fielded-' . bin2hex(random_bytes(8))));
+        self::valid($fielded);
+        self::assertSame('proposed', $fielded['status']);
     }
 
     public function testTheDatabaseRefusesEditsAndBackwardMoves(): void
