@@ -113,7 +113,7 @@ final class Resolver implements SiloResolver
         }
 
         return new SiloContext($siloId, $principal, $request->requestId, $request->correlationId,
-            $request->security, $roles, $connection, $verifiedAt);
+            $request->security, $roles, $connection, $verifiedAt, $request->delegation); // D73: an agent's context carries its live delegation
     }
 
     private function requestedSilo(?string $requested): SiloId

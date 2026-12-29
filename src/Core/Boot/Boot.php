@@ -81,7 +81,7 @@ final class Boot
                     throw new SiloKitException(ErrorCode::SiloAccessDenied, "No connection serves {$to->value}.");
                 }
 
-                return new SiloContext($to, $from->principal, $from->requestId, $from->correlationId, $from->security, [], $connection, $from->membershipVerifiedAt);
+                return new SiloContext($to, $from->principal, $from->requestId, $from->correlationId, $from->security, [], $connection, $from->membershipVerifiedAt, $from->delegation);
             };
             $hubPdo = static fn (): \PDO => $connections->get($hubName);
             // Own sessions: a separate pool, so Sniffer Dog's writes never wait on an application transaction.

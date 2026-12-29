@@ -172,4 +172,18 @@ final class ResolverTest extends TestCase
         $this->clock->advance(61);
         $this->expectCode(ErrorCode::SiloAccessDenied, fn () => $r->resolve($this->request(self::FAKA)));
     }
+
+    public function testAnAgentsRequestResolvesToAContextCarryingItsDelegation(): void
+    {
+        $d = new \SiloKit\Contracts\Policy\PolicyDelegation(Id::generate(IdType::AgentClient), Id::generate(IdType::Delegation),
+            \SiloKit\Contracts\Authentication\AgentClientStatus::Verified, ['shop:orders.read'], [['action' => 'READ', 'resource_type' => 'order']]);
+        $security = (new SecurityContext('198.51.100.7', null, AuthenticationAssurance::MultiFactor, RiskLevel::Low))->withAgent($d->agentClientId, $d->delegationId);
+        $context = $this->resolver()->resolve(new AuthenticatedRequest(Principal::persona($this->person, $this->persona), Id::generate(IdType::Request),
+            Id::generate(IdType::Correlation), $security, self::FAKA, null, $d));
+        self::assertSame($d, $context->delegation);
+        self::assertSame(['buyer'], $context->roles, "the person's own roles here");
+        $this->expectException(\SiloKit\Contracts\Error\ContractViolation::class); // an agent's security without its delegation never resolves
+        $this->resolver()->resolve(new AuthenticatedRequest(Principal::persona($this->person, $this->persona), Id::generate(IdType::Request),
+            Id::generate(IdType::Correlation), $security, self::FAKA));
+    }
 }

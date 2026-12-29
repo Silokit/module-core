@@ -2,6 +2,17 @@
 
 ## Unreleased (0.1.0-dev)
 
+- **Agents acting for a person (D73 AG4–AG6, contracts `9e02415`).** `PolicyEngine` checks rule `policy.agent-client`
+  before any rule for a request with `initiated_via: agent`, against the live delegation the context carries:
+  `delegation_missing`, `agent_client_blocked`, `never_delegable` (the SiloKit-wide AG5 list) and `scope_not_granted`
+  all DENY, whatever the rules say. Past that the rules apply as to the person, with `agent.client_status` set, so a
+  rule may ask for a verified agent; a caller's own `agent.*` attributes are dropped. `Authorizer` refuses
+  `scope_not_granted` with `SCOPE_NOT_GRANTED` (403) and every other denial with `POLICY_DENIED`. Audit records the
+  agent: `security_context` has `initiated_via: agent`, assurance `delegated`, `agent_client_id` and `delegation_id`,
+  and the actor stays the person. `Resolver` passes `AuthenticatedRequest::$delegation` into the context, and Core's
+  erasure context in another Silo keeps it. Needs module-core-contracts with `AuthenticatedRequest::$delegation`.
+  184/184 on PostgreSQL 16.
+
 - **Field disclosure by viewer (D71, contracts 340dd1f).** `PolicyEngine` evaluates rule `policy.field-disclosure`:
   `viewers` match the request's viewer, `viewer.relation` comes only from it, and the decision gives the union of the
   matching ALLOW rules' `fields` minus what DENY rules with `fields` withhold (`no_fields_disclosed` when nothing is

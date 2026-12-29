@@ -6,6 +6,7 @@ namespace SiloKit\Core\Policy;
 
 use SiloKit\Contracts\Audit\AuditResult;
 use SiloKit\Contracts\Audit\AuditWriter;
+use SiloKit\Contracts\Authentication\DelegationRules;
 use SiloKit\Contracts\Error\ErrorCode;
 use SiloKit\Contracts\Error\SiloKitException;
 use SiloKit\Contracts\Security\SecurityEvent;
@@ -30,7 +31,7 @@ final class Authorizer implements Authorization
     ) {
     }
 
-    /** @throws SiloKitException POLICY_DENIED or AUDIT_UNAVAILABLE */
+    /** @throws SiloKitException POLICY_DENIED, SCOPE_NOT_GRANTED (an agent outside its delegation, D73 AG4) or AUDIT_UNAVAILABLE */
     public function authorize(PolicyRequest $request, bool $sensitive = false): PolicyDecision
     {
         $decision = $this->policy->decide($request);
@@ -45,7 +46,9 @@ final class Authorizer implements Authorization
                 // Reporting never turns a denial into anything else.
             }
 
-            throw new SiloKitException(ErrorCode::PolicyDenied, 'Denied by Policy.');
+            $code = DelegationRules::refusalCode($decision->reason);
+            throw new SiloKitException($code, $code === ErrorCode::ScopeNotGranted
+                ? 'The person has not allowed this agent to do that.' : 'Denied by Policy.');
         }
 
         if ($sensitive) {

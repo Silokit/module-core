@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SiloKit\Core\Policy;
 
+use SiloKit\Contracts\Authentication\DelegationRules;
+use SiloKit\Contracts\Context\InitiatedVia;
 use SiloKit\Contracts\Identifier\Id;
 use SiloKit\Contracts\Identifier\IdType;
 use SiloKit\Contracts\Policy\Effect;
@@ -17,6 +19,11 @@ use SiloKit\Contracts\Policy\PolicyRequest;
  * A rule naming no roles or service principals matches nobody. All conditions must hold.
  * Role alone is never enough when a rule has conditions. `security.initiated_via` is taken from the request's
  * security context (D64); a caller's own `security.*` attributes are ignored.
+ *
+ * Rule policy.agent-client (D73): a request an agent makes for a person is checked before any rule, against the live
+ * delegation its context carries: none, a blocked client, a never-delegable action, or one outside the scopes granted
+ * is a DENY whatever the rules say. Then the rules apply as to the person, with `agent.client_status` set, so a rule
+ * may ask for a verified agent. A caller's own `agent.*` attributes are ignored.
  *
  * Rule policy.field-disclosure (D71): a READ rule may list the fields it discloses (ALLOW) or withholds (DENY),
  * and the viewer relations it applies to. The decision gives the union of the matching ALLOW rules' fields (null
@@ -35,6 +42,14 @@ final class PolicyEngine implements PolicyDecisionPoint
         // A policy never applies across Silos.
         if (!$this->document->siloId->equals($request->context->siloId)) {
             return new PolicyDecision($id, Effect::Deny, [], 'policy_silo_mismatch', null);
+        }
+
+        if ($request->context->security->initiatedVia === InitiatedVia::Agent) {
+            $d = $request->context->delegation;
+            $refused = DelegationRules::precheck($d?->clientStatus, $d?->covers, $request->action, $request->resourceType);
+            if ($refused !== null) {
+                return new PolicyDecision($id, Effect::Deny, [], $refused, $this->document->version);
+            }
         }
 
         $allow = [];
@@ -100,9 +115,12 @@ final class PolicyEngine implements PolicyDecisionPoint
         }
         // Rules policy.initiated-via (D64) and policy.field-disclosure: `security.*` and `viewer.*` attributes come from
         // the request's security context and viewer, never the caller.
-        $attributes = array_filter($request->attributes, static fn (string $k): bool => !str_starts_with($k, 'security.') && !str_starts_with($k, 'viewer.'),
-            ARRAY_FILTER_USE_KEY);
+        $attributes = array_filter($request->attributes, static fn (string $k): bool => !str_starts_with($k, 'security.') && !str_starts_with($k, 'viewer.')
+            && !str_starts_with($k, 'agent.'), ARRAY_FILTER_USE_KEY);
         $attributes['security.initiated_via'] = $request->context->security->initiatedVia->value;
+        if ($request->context->delegation !== null) { // D73: past the precheck, so the delegation is there
+            $attributes['agent.client_status'] = $request->context->delegation->clientStatus->value;
+        }
         if ($viewer !== null) {
             $attributes['viewer.relation'] = $viewer->relation;
         }

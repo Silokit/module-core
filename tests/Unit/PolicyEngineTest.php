@@ -6,6 +6,7 @@ namespace SiloKit\Core\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
 use SiloKit\Contracts\Audit\AuditResult;
+use SiloKit\Contracts\Authentication\AgentClientStatus;
 use SiloKit\Contracts\Audit\AuditWriter;
 use SiloKit\Contracts\Policy\Effect;
 use SiloKit\Contracts\Context\SiloContext;
@@ -14,6 +15,7 @@ use SiloKit\Contracts\Error\ErrorCode;
 use SiloKit\Contracts\Error\SiloKitException;
 use SiloKit\Contracts\Identifier\Id;
 use SiloKit\Contracts\Identifier\IdType;
+use SiloKit\Contracts\Policy\PolicyDelegation;
 use SiloKit\Contracts\Policy\PolicyRequest;
 use SiloKit\Core\Policy\Authorizer;
 use SiloKit\Core\Policy\PolicyDocument;
@@ -132,6 +134,60 @@ final class PolicyEngineTest extends TestCase
             self::fail('An audit outage must never turn a denial into an allow.');
         } catch (SiloKitException $e) {
             self::assertSame(ErrorCode::PolicyDenied, $e->errorCode);
+        }
+    }
+
+    private static function agent(AgentClientStatus $status = AgentClientStatus::Verified): SiloContext
+    {
+        return Contexts::persona(['client'])->forAgent(new PolicyDelegation(Id::generate(IdType::AgentClient), Id::generate(IdType::Delegation), $status,
+            ['shop:orders'], [['action' => 'CREATE', 'resource_type' => 'order'], ['action' => 'REFUND', 'resource_type' => 'order']]));
+    }
+
+    public function testAnAgentIsCheckedAgainstItsDelegationBeforeAnyRule(): void
+    {
+        $engine = self::engine([
+            ['rule_id' => 'orders', 'effect' => 'ALLOW', 'roles' => ['client'], 'actions' => ['CREATE', 'CANCEL', 'REFUND'], 'resource_types' => ['order'], 'conditions' => []],
+            ['rule_id' => 'verified', 'effect' => 'ALLOW', 'roles' => ['client'], 'actions' => ['READ'], 'resource_types' => ['order'],
+                'conditions' => [['attribute' => 'agent.client_status', 'operator' => 'eq', 'value' => 'verified']]],
+        ]);
+        $decide = static fn (SiloContext $c, string $action, array $attributes = []): string => $engine->decide(new PolicyRequest($c, $action, 'order', null, $attributes))->reason;
+        self::assertSame('allow_rule_matched', $decide(self::agent(), 'CREATE'), 'covered and allowed');
+        self::assertSame('scope_not_granted', $decide(self::agent(), 'CANCEL'), 'the rules allow it, the person did not');
+        self::assertSame('never_delegable', $decide(self::agent(), 'REFUND'), 'covered, but never an agent');
+        self::assertSame('agent_client_blocked', $decide(self::agent(AgentClientStatus::Blocked), 'CREATE'));
+        self::assertSame('allow_rule_matched', $decide(Contexts::persona(['client']), 'CANCEL'), 'the person themselves');
+
+        $reads = new PolicyDelegation(Id::generate(IdType::AgentClient), Id::generate(IdType::Delegation), AgentClientStatus::Unverified, ['shop:orders.read'],
+            [['action' => 'READ', 'resource_type' => 'order']]);
+        $unverified = Contexts::persona(['client'])->forAgent($reads);
+        self::assertSame('no_matching_allow', $decide($unverified, 'READ'), 'a rule may ask for a verified agent');
+        self::assertSame('no_matching_allow', $decide($unverified, 'READ', ['agent.client_status' => 'verified']), "the caller's agent.* is ignored");
+        self::assertSame('no_matching_allow', $decide(Contexts::persona(['client']), 'READ', ['agent.client_status' => 'verified']), 'nor set for a person');
+    }
+
+    public function testAnAgentOutsideItsScopesIsRefusedWithScopeNotGrantedAndAuditedAsTheAgent(): void
+    {
+        $log = new \SiloKit\Core\Tests\Doubles\InMemoryAuditLog();
+        $authorizer = new Authorizer(self::engine([['rule_id' => 'orders', 'effect' => 'ALLOW', 'roles' => ['client'], 'actions' => ['CREATE', 'CANCEL'],
+            'resource_types' => ['order'], 'conditions' => []]]), new \SiloKit\Core\Audit\AuditRecorder($log, new \SiloKit\Core\Tests\Doubles\FixedClock()));
+        $agent = self::agent();
+        $authorizer->authorize(new PolicyRequest($agent, 'CREATE', 'order', null), sensitive: true);
+        foreach ([['CANCEL', 'order', ErrorCode::ScopeNotGranted], ['PAYOUT', 'order', ErrorCode::PolicyDenied]] as [$action, $type, $code]) {
+            try {
+                $authorizer->authorize(new PolicyRequest($agent, $action, $type, null));
+                self::fail("{$action} refused");
+            } catch (SiloKitException $e) {
+                self::assertSame($code, $e->errorCode, $action);
+            }
+        }
+        $records = json_decode(json_encode($log->records(\SiloKit\Contracts\Idempotency\Scope::silo($agent->siloId)), JSON_THROW_ON_ERROR), true);
+        self::assertSame(['success', 'denied', 'denied'], array_column($records, 'result'));
+        self::assertSame(['allow_rule_matched', 'scope_not_granted', 'never_delegable'], array_column($records, 'reason'));
+        foreach ($records as $r) {
+            $security = $r['security_context'];
+            self::assertSame(['agent', 'delegated', $agent->delegation->agentClientId->value, $agent->delegation->delegationId->value],
+                [$security['initiated_via'], $security['authentication_assurance'], $security['agent_client_id'], $security['delegation_id']]);
+            self::assertSame($agent->principal->personId->value, $r['person_id'], 'the actor stays the person');
         }
     }
 }
